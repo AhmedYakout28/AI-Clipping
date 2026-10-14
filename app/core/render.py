@@ -143,14 +143,13 @@ def _make_ass(segments, clip_start, clip_end, path: Path, settings, hook_text: s
     dur = max(0.05, clip_end - clip_start)
 
     # ── HOOK ────────────────────────────────────────────────────────────────
-    # Displayed for the full clip duration at top above video (layer 10)
+    # Displayed for the full clip duration at top above video, bold viral yellow
     if hook_text:
         safe_hook = _esc_ass(hook_text)
         lines.append(
             f'Dialogue: 10,0:00:00.00,{_ass_time(dur)},Hook,,0,0,0,,'
-            f'{{\\an8\\bord4\\shad2}}{safe_hook}'
+            f'{{\\an8\\pos(540,510)\\b1\\fs64\\c&H0000D4FF&\\3c&H00000000&\\bord5\\shad2}}{safe_hook}'
         )
-
 
     # ── CAPTIONS (sentence-level with active-word color) ─────────────────
     # Collect all word-level data from segments
@@ -191,36 +190,27 @@ def _make_ass(segments, clip_start, clip_end, path: Path, settings, hook_text: s
         if not group:
             continue
 
-        # Group display window: first word starts → last word ends
         grp_start = float(group[0]['start'])
         grp_end = float(group[-1]['end'])
         if grp_end <= grp_start:
             grp_end = grp_start + 0.1
 
-        # Build the full sentence text (for display)
         sentence_words = [w['word'] for w in group]
 
-        # For each spoken-word slot, emit ONE dialogue line:
-        #   full sentence, but the active word is in hi_color, rest in cap_color.
-        # We split each word slot by its own start/end so the color changes frame-accurately.
         for i, active_w in enumerate(group):
             wa_rel = active_w['start'] - clip_start
             wb_rel = active_w['end'] - clip_start
             if wb_rel <= wa_rel:
                 continue
 
-            # Build sentence with inline color overrides
-            # before active word: cap_color
-            # active word: hi_color + scale up slightly
-            # after active word: cap_color
             parts = []
             for j, wobj in enumerate(group):
                 word_text = _esc_ass(wobj['word'])
                 if j == i:
-                    # Active word: highlight color + 8% scale boost
+                    # Active word: cyan highlight + 12% scale boost
                     parts.append(
-                        f'{{\\c{hi_color}\\fscx108\\fscy108}}{word_text}'
-                        f'{{\\c{cap_color}\\fscx100\\fscy100}}'
+                        f'{{\\c&H00FFD700&\\fscx112\\fscy112}}{word_text}'
+                        f'{{\\c&H00FFFFFF&\\fscx100\\fscy100}}'
                     )
                 else:
                     parts.append(word_text)
@@ -229,18 +219,16 @@ def _make_ass(segments, clip_start, clip_end, path: Path, settings, hook_text: s
 
             lines.append(
                 f'Dialogue: 5,{_ass_time(wa_rel)},{_ass_time(wb_rel)},Caption,,0,0,0,,'
-                f'{{\\an2}}{sentence_line}'
+                f'{{\\an2\\pos(540,1210)\\b1\\fs56\\3c&H00000000&\\bord5\\shad2}}{sentence_line}'
             )
 
-        # Fill the gap between last spoken word and next group start with dim sentence
-        # (optional: keeps text visible between words)
         grp_end_rel = grp_end - clip_start
         last_word_end_rel = float(group[-1]['end']) - clip_start
         if grp_end_rel > last_word_end_rel + 0.05:
             full_sentence = _esc_ass(' '.join(sentence_words))
             lines.append(
                 f'Dialogue: 4,{_ass_time(last_word_end_rel)},{_ass_time(grp_end_rel)},Caption,,0,0,0,,'
-                f'{{\\an2\\c{cap_color}}}{full_sentence}'
+                f'{{\\an2\\pos(540,1210)\\b1\\fs56\\c&H00FFFFFF&\\3c&H00000000&\\bord5\\shad2}}{full_sentence}'
             )
 
     path.write_text('\n'.join(lines), encoding='utf-8-sig')
@@ -272,11 +260,23 @@ def _build_filter_complex(W, H, ass_path, edit_plan, settings, duration):
         f'eq=brightness=-0.15:saturation=0.7'          # dim + desaturate so fg pops
     )
 
-    # Foreground: scale to FIT inside canvas (aspect-ratio decrease), pad transparent areas
-    fg_filter = (
-        f'scale={W}:{H}:force_original_aspect_ratio=decrease,'
-        f'pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black@0'
-    )
+    # Foreground: auto-zoom focused on speaker_x
+    zoom_events = (edit_plan or {}).get('zoom_events') or []
+    ze = zoom_events[0] if (zoom_events and isinstance(zoom_events[0], dict)) else {}
+    zamount = min(1.25, max(1.0, float(ze.get('amount', 1.12))))
+
+    # Speaker position (0.0=left, 0.5=center, 0.8=right)
+    focus_x = float(ze.get('focus_x', settings.get('speaker_x', 0.5)))
+    focus_x = max(0.1, min(0.9, focus_x))
+
+    fg_crops = []
+    if settings.get('zoom', True) and zamount > 1.02:
+        # Crop foreground centered on speaker_x before scaling
+        fg_crops.append(f"crop=w='iw/{zamount:.3f}':h='ih/{zamount:.3f}':x='(iw-ow)*{focus_x:.3f}':y='(ih-oh)*0.25'")
+
+    fg_crops.append(f'scale={W}:{H}:force_original_aspect_ratio=decrease')
+    fg_crops.append(f'pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black@0')
+    fg_filter = ','.join(fg_crops)
 
     parts = []
     parts.append(f'[0:v]{bg_filter}[bg]')
@@ -285,27 +285,6 @@ def _build_filter_complex(W, H, ass_path, edit_plan, settings, duration):
     parts.append(f'[bg][fg]overlay=0:0[base]')
 
     last = '[base]'
-
-    # ── ZOOM (zoompan on the composited base) ───────────────────────────
-    zoom_events = (edit_plan or {}).get('zoom_events') or []
-    if settings.get('zoom', True) and zoom_events:
-        ze = zoom_events[0] if isinstance(zoom_events[0], dict) else {}
-        zamount = min(1.25, max(1.0, float(ze.get('amount', 1.08))))
-        if zamount > 1.005:
-            # focus_x/focus_y: speaker's face (0..1 relative coords, default center)
-            fx = float(ze.get('focus_x', 0.5))
-            fy = float(ze.get('focus_y', 0.45))  # slightly above center (faces)
-            fx = max(0.0, min(1.0, fx))
-            fy = max(0.0, min(1.0, fy))
-            # zoompan expression: keep zoom level constant over all frames
-            # x/y is top-left corner of the crop window
-            x_expr = f"'min(max(iw*{fx:.3f}-iw/zoom/2,0),iw-iw/zoom)'"
-            y_expr = f"'min(max(ih*{fy:.3f}-ih/zoom/2,0),ih-ih/zoom)'"
-            parts.append(
-                f"{last}zoompan=z='{zamount:.3f}':d=1"
-                f":x={x_expr}:y={y_expr}:s={W}x{H}[z0]"
-            )
-            last = '[z0]'
 
     # ── FADE IN / OUT ────────────────────────────────────────────────────
     transition = (edit_plan or {}).get('transition', {})
@@ -349,6 +328,11 @@ def render_clip(
         source = kwargs['input_path']
 
     settings = dict(config.DEFAULT_SETTINGS, **(settings or {}))
+    if visual and 'speaker_x' in visual:
+        settings['speaker_x'] = float(visual['speaker_x'])
+    elif candidate and isinstance(candidate.get('visual'), dict) and 'speaker_x' in candidate['visual']:
+        settings['speaker_x'] = float(candidate['visual']['speaker_x'])
+
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -412,9 +396,15 @@ def render_clip(
 
         cmd = ['ffmpeg', '-hide_banner', '-loglevel', 'warning', '-y']
 
-        # Pre-input seeking (only for local files; for streams we seek after -i)
-        if not is_stream:
-            cmd.extend(['-ss', str(abs_start)])
+        # Two-stage seek:
+        # For long local files (>10s seek), jump near keyframe, then accurately seek after -i
+        # For short temp segments (<=10s seek) and streams, accurately seek after -i
+        if not is_stream and abs_start > 10.0:
+            pre_seek = max(0.0, abs_start - 5.0)
+            post_seek = abs_start - pre_seek
+            cmd.extend(['-ss', f'{pre_seek:.3f}'])
+        else:
+            post_seek = abs_start
 
         # HTTP headers for CDN streams (YouTube etc.)
         if is_stream and stream_headers:
@@ -423,23 +413,18 @@ def render_clip(
 
         cmd.extend(['-i', str(source)])
 
-        # Post-input seeking for streams (slower but more compatible)
-        if is_stream:
-            cmd.extend(['-ss', str(abs_start)])
+        # Accurate post-input seek guarantees frame-accurate and audio-synchronized playback
+        if post_seek > 0.001:
+            cmd.extend(['-ss', f'{post_seek:.3f}'])
 
-        cmd.extend(['-t', str(duration)])
+        cmd.extend(['-t', f'{duration:.3f}'])
 
         cmd.extend([
             '-filter_complex', filter_complex,
             '-map', '[v]',
             '-map', '0:a?',
+            '-af', 'aresample=async=1000',
         ])
-
-        # Audio ducking if music enabled
-        music = (edit_plan or {}).get('music', {})
-        if music.get('enabled'):
-            duck = float(music.get('duck_level', 0.3))
-            cmd.extend(['-af', f'volume={duck}'])
 
         cmd.extend([
             '-c:v', 'libx264',

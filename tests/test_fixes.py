@@ -1,0 +1,115 @@
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import tempfile
+from app.core.render import _make_ass, _build_filter_complex
+from app.core.hook import _clean, _fallback
+from app.core.pipeline import _text_score, _visual_score, _combined_score
+from app.core.downloader import _common_options
+
+
+def test_hook_cleaning():
+    assert _clean("short hook") == ""
+    assert _clean("3 to 6 words headline") == ""
+    assert _clean("placeholder") == ""
+    assert _clean("What happened next changed everything: The Secret Formula Revealed") == "The Secret Formula Revealed"
+    assert len(_clean("one two three four five six seven eight nine").split()) <= 6
+
+    fb = _fallback("this is a test transcript of something exciting", {})
+    assert fb != ""
+    assert "short hook" not in fb.lower()
+
+
+def test_ass_positioning():
+    with tempfile.TemporaryDirectory() as td:
+        ass_path = Path(td) / "test.ass"
+        segments = [{
+            "start": 0.0,
+            "end": 3.0,
+            "text": "The secret to virality is simple",
+            "words": [
+                {"start": 0.0, "end": 0.5, "word": "The"},
+                {"start": 0.5, "end": 1.0, "word": "secret"},
+                {"start": 1.0, "end": 1.5, "word": "to"},
+                {"start": 1.5, "end": 2.0, "word": "virality"},
+                {"start": 2.0, "end": 2.5, "word": "is"},
+                {"start": 2.5, "end": 3.0, "word": "simple"},
+            ]
+        }]
+        settings = {"width": 1080, "height": 1920}
+        _make_ass(segments, 0.0, 3.0, ass_path, settings, hook_text="THE SECRET EXPOSED")
+
+        content = ass_path.read_text(encoding="utf-8-sig")
+
+        # Verify Hook positioning: top-center at pos(540, 510), bold, yellow
+        assert "\\pos(540,510)" in content
+        assert "\\c&H0000D4FF&" in content  # ASS yellow
+        assert "\\b1" in content
+        assert "THE SECRET EXPOSED" in content
+
+        # Verify Caption positioning: bottom-center at pos(540, 1210), lower third of foreground video
+        assert "\\pos(540,1210)" in content
+        assert "\\c&H00FFD700&" in content  # ASS cyan for active word
+        assert "\\c&H00FFFFFF&" in content  # ASS white for inactive words
+
+
+def test_foreground_speaker_auto_zoom():
+    settings = {"width": 1080, "height": 1920, "zoom": True, "speaker_x": 0.72}
+    edit_plan = {
+        "zoom_events": [{"time": 1.0, "duration": 2.0, "amount": 1.15, "focus_x": 0.72}],
+        "transition": {"enabled": False},
+    }
+    filter_complex = _build_filter_complex(1080, 1920, "test.ass", edit_plan, settings, 5.0)
+
+    # Must contain crop with speaker focus coordinate (0.720)
+    assert "crop=w='iw/1.150':h='ih/1.150':x='(iw-ow)*0.720'" in filter_complex
+    # Must NOT contain zoompan on [base]
+    assert "zoompan=" not in filter_complex
+    # Foreground must be scaled and padded symmetrically
+    assert "pad=1080:1920:(ow-iw)/2:(oh-ih)/2" in filter_complex
+
+
+def test_dynamic_scoring():
+    cand = {
+        "start": 10.0,
+        "end": 40.0,
+        "hook_score": 8.0,
+        "payoff_score": 7.5,
+        "completeness_score": 7.0,
+        "emotion_score": 8.5,
+        "curiosity_score": 9.0,
+    }
+    visual = {
+        "visual_score": 8.0,
+        "movement_score": 7.0,
+        "reaction_score": 8.5,
+        "energy_score": 7.5,
+        "visual_hook_score": 8.0,
+        "speaker_x": 0.65,
+    }
+    t_score = _text_score(cand)
+    v_score = _visual_score(visual)
+    c_score = _combined_score(cand, visual)
+
+    assert 7.0 <= t_score <= 9.0
+    assert 7.0 <= v_score <= 9.0
+    assert 7.0 <= c_score <= 9.0
+    assert c_score != 4.6
+    assert c_score != 0.0
+
+
+def test_downloader_android_client():
+    opts = _common_options()
+    assert "extractor_args" in opts
+    assert "youtube" in opts["extractor_args"]
+    assert "android" in opts["extractor_args"]["youtube"]["player_client"]
+
+
+if __name__ == "__main__":
+    test_hook_cleaning()
+    test_ass_positioning()
+    test_foreground_speaker_auto_zoom()
+    test_dynamic_scoring()
+    test_downloader_android_client()
+    print("ALL SPECIFIC FIXES TESTS PASSED SUCCESSFULLY!")

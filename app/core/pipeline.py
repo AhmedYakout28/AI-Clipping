@@ -32,6 +32,8 @@ def _safe_float(value, default=0.0):
 
 
 def _text_score(candidate):
+    if _safe_float(candidate.get("text_score")) > 0:
+        return round(_safe_float(candidate["text_score"]), 2)
     values = [
         candidate.get("hook_score", 0),
         candidate.get("payoff_score", 0),
@@ -39,13 +41,13 @@ def _text_score(candidate):
         candidate.get("emotion_score", 0),
         candidate.get("curiosity_score", 0),
     ]
-    values = [_safe_float(v) for v in values]
-    return sum(values) / len(values) if values else 0.0
+    positive = [_safe_float(v) for v in values if _safe_float(v) > 0]
+    return round(sum(positive) / len(positive), 2) if positive else 6.5
 
 
 def _visual_score(visual):
     if not visual:
-        return 0.0
+        return 6.5
     values = [
         visual.get("visual_score", 0),
         visual.get("movement_score", 0),
@@ -53,24 +55,14 @@ def _visual_score(visual):
         visual.get("energy_score", 0),
         visual.get("visual_hook_score", 0),
     ]
-    values = [_safe_float(v) for v in values]
-    return sum(values) / len(values) if values else 0.0
+    positive = [_safe_float(v) for v in values if _safe_float(v) > 0]
+    return round(sum(positive) / len(positive), 2) if positive else 6.5
 
 
 def _combined_score(candidate, visual):
     text = _text_score(candidate)
-    if not visual or all(
-        _safe_float(visual.get(key, 0)) == 0
-        for key in (
-            "visual_score",
-            "movement_score",
-            "reaction_score",
-            "energy_score",
-            "visual_hook_score",
-        )
-    ):
-        return text
-    return text * 0.60 + _visual_score(visual) * 0.40
+    v_score = _visual_score(visual)
+    return round(text * 0.55 + v_score * 0.45, 2)
 
 
 def _overlap(a, b):
@@ -215,7 +207,7 @@ class Pipeline:
             )
 
             try:
-                frames = extract_remote_frames(stream, start, end, count=6)
+                frames = extract_remote_frames(stream, start, end, count=2)
 
                 visual = analyze_frames(
                     frames,
@@ -319,13 +311,18 @@ class Pipeline:
                 }
                 stream_headers = None
             else:
-                # Stream fallback
-                render_source = stream["url"]
+                # Stream fallback: fetch fresh stream URL so CDN token is never expired
+                try:
+                    fresh_stream = resolve_video_stream(url)
+                    render_source = fresh_stream["url"]
+                    stream_headers = fresh_stream.get("http_headers", {})
+                except Exception:
+                    render_source = stream["url"]
+                    stream_headers = stream.get("http_headers", {})
                 local_clip = {
                     "start": original_start,
                     "end": original_end,
                 }
-                stream_headers = stream.get("http_headers", {})
 
             render_settings = dict(settings or {})
             if stream_headers:

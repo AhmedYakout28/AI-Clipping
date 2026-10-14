@@ -2,44 +2,54 @@ import json, re
 from typing import Any
 import requests
 from . import config
+from .utils import extract_json
 
 
 def _clean(text: str) -> str:
     text = re.sub(r'\s+', ' ', str(text or '')).strip()
     text = text.strip('"“”\'')
-    # Limit to maximum 6-8 words for ultra-punchy viral hook
+    # Remove leading numbering like "1. ", "Hook 1: ", etc.
+    text = re.sub(r'^(?:hook\s*\d*[:\-]|headline[:\-]|title[:\-]|clip[:\-]|\d+[\.\)\-:]\s*)', '', text, flags=re.I).strip()
+    lower = text.lower()
+    for dummy in ("short hook", "3 to 6 words headline", "hook", "title", "clip hook", "placeholder", "headline", "short hook 1", "short hook 2", "short hook 3"):
+        if lower == dummy or lower.startswith(dummy + ":") or lower.startswith(dummy + " -"):
+            return ""
+    # Strip long introductory clichés
+    text = re.sub(r'^(?:what happened next changed everything[:\s]*|you won\'t believe this[:\s]*)', '', text, flags=re.I).strip()
+    # Limit to maximum 6 words for ultra-punchy viral hook
     words = text.split()
-    if len(words) > 7:
+    if len(words) > 6:
         text = ' '.join(words[:6])
-    return text[:60]
+    return text[:50].strip()
 
 
 def _fallback(transcript: str, candidate: dict[str, Any]) -> str:
     text = _clean(candidate.get('hook') or candidate.get('hook_text') or candidate.get('title') or '')
-    if text and 2 <= len(text.split()) <= 7:
+    if text and 2 <= len(text.split()) <= 6:
         return text
     words = re.findall(r"[\wÀ-ÿ']+", transcript)
     if not words:
-        return 'What Really Happened'
-    snippet = ' '.join(words[:5])
-    return snippet.title() if snippet else 'What Really Happened'
+        return 'The Untold Story'
+    snippet = ' '.join(words[:4])
+    return snippet.title() if snippet else 'The Untold Story'
+
 
 
 def generate_hooks(transcript: str, candidate: dict[str, Any], visual: dict[str, Any] | None = None) -> list[str]:
     clip_text = _clean(transcript)
     prompt = f'''Write 3 short, powerful viral video hooks for this short clip.
 RULES:
-- Maximum 3 to 6 words each!
+- Exactly 3 to 5 words each!
 - Ultra-concise, curiosity-inducing headline.
-- NEVER write long run-on sentences.
-- NEVER start with "What happened next changed everything:".
+- NEVER write placeholder words or copy example text.
+- NEVER start with "What happened next".
 - Write in English (or Arabic if the transcript is Arabic).
 
 TRANSCRIPT EXCERPT:
 {clip_text[:3000]}
 
 Return JSON ONLY in this format:
-{{"hooks": ["Short Hook 1", "Short Hook 2", "Short Hook 3"]}}'''
+{{"hooks": ["Punchy Hook One", "Secret Revealed Now", "The Truth Exposed"]}}'''
     try:
         r = requests.post(f'{config.OLLAMA_URL}/api/chat', json={
             'model': config.OLLAMA_TEXT_MODEL,
@@ -47,18 +57,18 @@ Return JSON ONLY in this format:
             'stream': False,
             'format': 'json',
             'think': False,
-            'options': {'temperature': 0.7, 'num_predict': 150},
-        }, timeout=45)
+            'options': {'temperature': 0.7, 'num_predict': 120},
+        }, timeout=25)
         r.raise_for_status()
         content = r.json().get('message', {}).get('content', '{}')
-        parsed = json.loads(content) if isinstance(content, str) else content
+        parsed = extract_json(content) if isinstance(content, str) else content
         hooks = parsed.get('hooks', []) if isinstance(parsed, dict) else []
         hooks = [_clean(x) for x in hooks if isinstance(x, str)]
-        hooks = [x for x in hooks if 2 <= len(x.split()) <= 7]
+        hooks = [x for x in hooks if 2 <= len(x.split()) <= 6]
         if hooks:
             return hooks[:3]
     except Exception as exc:
-        print(f"[HOOK WARNING] Ollama hook generation failed: {exc}")
+        print(f"[HOOK WARNING] Ollama hook generation notice: {exc}")
     return [_fallback(clip_text, candidate)]
 
 

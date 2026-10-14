@@ -47,6 +47,11 @@ def resolve_video_stream(source_url: str) -> dict[str, Any]:
         "extract_flat": False,
         # Prefer progressive H264/AVC so FFmpeg can byte-range seek cleanly
         "format": "bv*[vcodec^=avc1][height<=1080]+ba/bv*[height<=1080]+ba/b[height<=1080]/b",
+        "extractor_args": {
+            "youtube": {
+                "player_client": ["android", "web"],
+            }
+        },
     }
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(source_url, download=False)
@@ -73,19 +78,16 @@ def _ffmpeg_headers(headers: dict[str, str]) -> str | None:
 
 
 def extract_remote_frames(stream: dict[str, Any], start: float, end: float,
-                          count: int = 12, max_side: int = 960) -> list[str]:
-    """Extract JPEGs directly from the remote stream with smart temporal sampling.
-
-    Uses stratified sampling: more frames at start/end (hook/payoff), distributed in middle.
-    ffmpeg performs HTTP range reads/seek where the source permits it. No full
-    candidate MP4 is written to disk.
+                          count: int = 2, max_side: int = 480) -> list[str]:
+    """Extract 2 lightweight JPEGs directly from the remote stream for fast vision inference.
+    Compact frame size (max 480px) and 2 frames fit comfortably inside local VRAM context.
     """
     start = max(0.0, float(start))
     end = max(start + 0.25, float(end))
     duration = max(0.5, end - start)
     
-    # 6 to 10 frames is ideal for fast vision inference
-    count = max(4, min(int(count), 10))
+    count = max(2, min(int(count), 3))
+
 
     tmp = Path(tempfile.mkdtemp(prefix="aiclip_remote_"))
     out = str(tmp / "frame_%02d.jpg")

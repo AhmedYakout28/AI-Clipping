@@ -26,6 +26,11 @@ def _common_options():
         "force_ipv4": True,
         "noplaylist": True,
         "restrictfilenames": True,
+        "extractor_args": {
+            "youtube": {
+                "player_client": ["android", "web"],
+            }
+        },
     }
 
 

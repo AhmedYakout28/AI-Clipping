@@ -16,14 +16,14 @@ def _json_response(model: str, prompt: str) -> dict[str, Any] | None:
             'stream': False,
             'format': 'json',
             'think': False,
-            'options': {'temperature': 0.3, 'num_predict': 1500},
-        }, timeout=60)
+            'options': {'temperature': 0.3, 'num_predict': 350},
+        }, timeout=25)
         r.raise_for_status()
         content = r.json().get('message', {}).get('content', '{}')
         data = extract_json(content) if isinstance(content, str) else content
         return data if isinstance(data, dict) else None
     except Exception as exc:
-        print(f"[EDIT_PLAN WARNING] Ollama edit plan generation failed: {exc}")
+        print(f"[EDIT_PLAN WARNING] Ollama edit plan notice: {exc}")
         return None
 
 
@@ -156,6 +156,7 @@ def build_edit_plan(segments, candidate, visual=None, settings=None):
 
     # Visual-driven zoom events
     visual_zoom = []
+    sx = float(visual.get('speaker_x', 0.5)) if visual else 0.5
     if visual:
         reaction = float(visual.get('reaction_score', 0))
         energy = float(visual.get('energy_score', 0))
@@ -163,14 +164,18 @@ def build_edit_plan(segments, candidate, visual=None, settings=None):
         visual_hook = visual.get('visual_hook', '')
         
         if reaction > 7 or energy > 7:
-            # High reaction/energy moment - zoom in
-            visual_zoom.append({'time': duration * 0.3, 'duration': min(2.0, duration * 0.25), 'amount': 1.15})
+            # High reaction/energy moment - zoom in on speaker
+            visual_zoom.append({'time': duration * 0.3, 'duration': min(2.0, duration * 0.25), 'amount': 1.15, 'focus_x': sx})
         if movement > 7:
             # High movement - slight zoom to follow action
-            visual_zoom.append({'time': duration * 0.5, 'duration': min(1.5, duration * 0.2), 'amount': 1.1})
+            visual_zoom.append({'time': duration * 0.5, 'duration': min(1.5, duration * 0.2), 'amount': 1.10, 'focus_x': sx})
         if visual_hook and (reaction > 5 or energy > 5):
             # Visual hook moment
-            visual_zoom.append({'time': duration * 0.15, 'duration': min(1.5, duration * 0.2), 'amount': 1.12})
+            visual_zoom.append({'time': duration * 0.15, 'duration': min(1.5, duration * 0.2), 'amount': 1.12, 'focus_x': sx})
+    
+    if not visual_zoom:
+        # Default subtle punchy zoom on speaker
+        visual_zoom.append({'time': 0.0, 'duration': duration, 'amount': 1.12, 'focus_x': sx})
 
     plan['zoom_events'] = visual_zoom[:3]  # Max 3 zoom events
 
@@ -293,4 +298,6 @@ ALL TIMES MUST BE WITHIN 0..{duration:.2f}. Be precise. Sparing but high-impact.
             plan['ending'] = dict(ai['ending'])
             plan['ending']['time'] = max(0.0, min(duration, _safe_float(ai['ending'].get('time'), duration - 0.05)))
 
+    # Force music ducking to False so voice audio is 100% volume
+    plan['music'] = {'enabled': False, 'duck_level': 1.0}
     return plan

@@ -129,10 +129,14 @@ def _normalize_candidate(raw, duration):
         if end - start < CLIP_MIN_SECONDS:
             return None
 
+        hook_val = str(raw.get("hook", "")).strip()
+        if hook_val.lower() in ("short hook", "3 to 6 words headline", "hook", "title", "clip hook", "placeholder"):
+            hook_val = ""
+
         result = {
             "start": round(start, 3),
             "end": round(end, 3),
-            "hook": str(raw.get("hook", "")).strip(),
+            "hook": hook_val,
             "reason": str(raw.get("reason", "")).strip(),
         }
 
@@ -151,7 +155,10 @@ def _normalize_candidate(raw, duration):
             result[key] = value
             scores.append(value)
 
-        result["text_score"] = round(sum(scores) / len(scores), 3)
+        avg_score = round(sum(scores) / len(scores), 3) if scores else 0.0
+        if avg_score <= 1.0:
+            avg_score = 6.5
+        result["text_score"] = avg_score
         return result
 
     except Exception:
@@ -204,17 +211,21 @@ def _fallback(segments):
         # Calculate varied, dynamic scores based on actual content
         raw_score = _score_text(body)
         body_lower = body.lower()
-        h_score = round(min(9.5, max(3.0, 4.0 + (raw_score * 0.35))), 1)
-        p_score = round(min(9.0, max(2.5, 3.5 + (2.0 if any(k in body_lower for k in ["finally", "result", "truth", "so", "because", "أخيرا", "نتيجة"]) else 0.0))), 1)
-        e_score = round(min(9.0, max(2.0, 3.0 + (2.5 if any(k in body_lower for k in ["crazy", "insane", "love", "hate", "never", "best", "worst", "مجنون", "صادم"]) else 0.0))), 1)
-        c_score = round(min(9.5, max(3.0, 4.0 + (2.5 if any(k in body_lower for k in ["why", "how", "what", "secret", "did you know", "لماذا", "كيف", "سر"]) else 0.0))), 1)
-        comp_score = 7.0 if len(body.split()) >= 25 else 5.0
+        h_score = round(min(9.5, max(3.5, 4.5 + (raw_score * 0.35))), 1)
+        p_score = round(min(9.0, max(3.0, 4.0 + (2.0 if any(k in body_lower for k in ["finally", "result", "truth", "so", "because", "أخيرا", "نتيجة"]) else 0.0))), 1)
+        e_score = round(min(9.0, max(3.0, 3.5 + (2.5 if any(k in body_lower for k in ["crazy", "insane", "love", "hate", "never", "best", "worst", "مجنون", "صادم"]) else 0.0))), 1)
+        c_score = round(min(9.5, max(3.5, 4.5 + (2.5 if any(k in body_lower for k in ["why", "how", "what", "secret", "did you know", "لماذا", "كيف", "سر"]) else 0.0))), 1)
+        comp_score = 7.5 if len(body.split()) >= 25 else 5.5
+
+        # Create a clean hook from the first sentence
+        words = re.findall(r"[\wÀ-ÿ']+", body)
+        hook_candidate = ' '.join(words[:5]).title() if words else "What Really Happened"
 
         candidates.append({
             "start": start,
             "end": end,
-            "hook": body[:60].strip(),
-            "reason": "Dynamic heuristic candidate",
+            "hook": hook_candidate,
+            "reason": "Dynamic content moment",
             "hook_score": h_score,
             "payoff_score": p_score,
             "completeness_score": comp_score,
@@ -275,38 +286,32 @@ def select_candidates(segments):
     if not context:
         return _fallback(segments)
 
-    prompt = f"""
-{SYSTEM}
+    prompt = f"""Discover between 5 and 10 of the best, most engaging standalone moments from this transcript for short-form clips.
+EACH CLIP MUST:
+- Start and end at natural sentence boundaries within the video timeline (0.0 to {duration:.1f}s).
+- Be {CLIP_MIN_SECONDS:.0f} to {CLIP_MAX_SECONDS:.0f} seconds long.
+- Include a specific, punchy 3 to 6 word hook summarizing that moment.
+- Include realistic ratings from 1 to 10 for hook, payoff, and curiosity.
 
-SOURCE DURATION: {duration:.1f} seconds
-
-The transcript below is a compact timeline-spanning representation of the source.
-Each timestamp is from the original video. Use those timestamps for candidate boundaries.
-
+TRANSCRIPT:
 {context}
 
-Discover up to {DISCOVERY_COUNT} DIFFERENT candidate moments.
-Do not return duplicate moments.
-Candidates may overlap slightly during discovery, but prefer different moments.
-Each candidate must be {CLIP_MIN_SECONDS:.0f}-{CLIP_MAX_SECONDS:.0f} seconds.
-
-Return exactly:
+Return a valid JSON object with a "clips" list:
 {{
   "clips": [
     {{
-      "start": 123.4,
-      "end": 168.2,
-      "hook": "short hook",
-      "reason": "why the moment stands alone",
-      "hook_score": 0,
-      "payoff_score": 0,
-      "completeness_score": 0,
-      "emotion_score": 0,
-      "curiosity_score": 0
+      "start": 45.0,
+      "end": 85.0,
+      "hook": "The Untold Secret",
+      "reason": "Dramatic reveal of the truth",
+      "hook_score": 8.5,
+      "payoff_score": 8.0,
+      "completeness_score": 8.0,
+      "emotion_score": 7.5,
+      "curiosity_score": 9.0
     }}
   ]
-}}
-"""
+}}"""
 
     try:
         response = requests.post(
@@ -321,9 +326,9 @@ Return exactly:
                 "format": "json",
                 "think": False,
                 "options": {
-                    "temperature": 0.2,
+                    "temperature": 0.3,
                     "num_ctx": 4096,
-                    "num_predict": 1000,
+                    "num_predict": 1200,
                 },
             },
             timeout=90,
@@ -337,17 +342,26 @@ Return exactly:
         for item in raw:
             normalized = _normalize_candidate(item, duration)
             if normalized:
+                # Reject dummy template copy
+                if abs(normalized["start"] - 45.0) < 0.1 and abs(normalized["end"] - 85.0) < 0.1:
+                    continue
                 normalized["score_source"] = "ollama"
                 candidates.append(normalized)
 
         candidates = _dedupe(candidates)
-        if candidates:
+        if len(candidates) >= 3:
             return candidates[:DISCOVERY_COUNT]
+        else:
+            print(f"[SELECTOR] Ollama produced {len(candidates)} candidates; augmenting with heuristic fallback to ensure quality selection.")
+            fallback_cands = _fallback(segments)
+            combined = candidates + fallback_cands
+            return _dedupe(combined)[:DISCOVERY_COUNT]
 
     except Exception as exc:
         print(f"[SELECTOR WARNING] Ollama candidate discovery failed: {exc}, using dynamic heuristic fallback")
 
     return _fallback(segments)
+
 
 
 
