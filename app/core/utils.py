@@ -32,22 +32,49 @@ def safe_name(s):
 
 def extract_json(text):
     text = (text or '').strip()
-    # Strip common markdown fences.
-    text = re.sub(r'^```(?:json)?\s*', '', text, flags=re.I)
-    text = re.sub(r'\s*```$', '', text)
+    if not text:
+        raise ValueError('Empty JSON response from model.')
+
+    # Strip <think>...</think> blocks if present
+    text = re.sub(r'<think>.*?</think>', '', text, flags=re.DOTALL).strip()
+
+    # Extract markdown code fence content if present anywhere
+    fence_match = re.search(r'```(?:json)?\s*([\s\S]*?)\s*```', text, flags=re.I)
+    if fence_match:
+        text = fence_match.group(1).strip()
+
+    # Clean trailing commas before closing braces/brackets (common small LLM bug)
+    cleaned = re.sub(r',\s*([}\]])', r'\1', text)
+
     try:
-        return json.loads(text)
+        return json.loads(cleaned)
     except Exception:
         pass
-    # Prefer an object containing clips.
+
+    # Decode first JSON object or array found
     decoder = json.JSONDecoder()
-    for m in re.finditer(r'[\[{]', text):
+    for m in re.finditer(r'[\[{]', cleaned):
         try:
-            obj, _ = decoder.raw_decode(text[m.start():])
+            obj, _ = decoder.raw_decode(cleaned[m.start():])
             if isinstance(obj, (dict, list)):
                 return obj
         except Exception:
             continue
+
+    # Regex key-value fallback for dict objects
+    kv_pairs = re.findall(r'"([a-zA-Z0-9_]+)"\s*:\s*(?:"([^"\\]*(?:\\.[^"\\]*)*)"|(-?[0-9]+(?:\.[0-9]+)?)|(true|false|null))', text)
+    if kv_pairs:
+        result = {}
+        for k, s_val, n_val, b_val in kv_pairs:
+            if s_val:
+                result[k] = s_val
+            elif n_val:
+                result[k] = float(n_val) if '.' in n_val else int(n_val)
+            elif b_val:
+                result[k] = True if b_val == 'true' else (False if b_val == 'false' else None)
+        if result:
+            return result
+
     raise ValueError('Model did not return valid JSON.')
 
 

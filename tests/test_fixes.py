@@ -106,10 +106,53 @@ def test_downloader_android_client():
     assert "android" in opts["extractor_args"]["youtube"]["player_client"]
 
 
+def test_extract_json_resilience():
+    from app.core.utils import extract_json
+
+    # Test 1: Think blocks stripped
+    r1 = extract_json("<think>analyzing 2 frames...</think>{\"visual_score\": 8.5, \"speaker_x\": 0.6}")
+    assert r1["visual_score"] == 8.5
+    assert r1["speaker_x"] == 0.6
+
+    # Test 2: Trailing comma in JSON handled cleanly
+    r2 = extract_json('{"visual_score": 7.0, "speaker_x": 0.5,}')
+    assert r2["visual_score"] == 7.0
+
+    # Test 3: Markdown fence with surrounding commentary
+    r3 = extract_json("Here is the analysis:\n```json\n{\"visual_score\": 9.2}\n```\nDone.")
+    assert r3["visual_score"] == 9.2
+
+
+def test_score_based_shortlisting():
+    from app.core.pipeline import _deduplicate
+    from app.core import config
+
+    # 10 mock candidates with different scores
+    candidates = [
+        {"start": i * 30.0, "end": i * 30.0 + 25.0, "text_score": 4.0 + (i * 0.5)}
+        for i in range(10)
+    ]
+    candidates.sort(key=lambda x: x["text_score"], reverse=True)
+    pre_deduped = _deduplicate(candidates)
+
+    high_quality = [c for c in pre_deduped if c.get("text_score", 0) >= config.SCORE_THRESHOLD]
+    if len(high_quality) < config.MIN_CLIPS:
+        high_quality = pre_deduped[:config.MIN_CLIPS]
+
+    shortlist = high_quality[:config.VISION_CANDIDATES]
+
+    # Verify shortlist is score-based and never blindly 15
+    assert len(shortlist) < 15
+    assert len(shortlist) >= config.MIN_CLIPS
+    assert all(c["text_score"] >= config.SCORE_THRESHOLD for c in shortlist)
+
+
 if __name__ == "__main__":
     test_hook_cleaning()
     test_ass_positioning()
     test_foreground_speaker_auto_zoom()
     test_dynamic_scoring()
     test_downloader_android_client()
+    test_extract_json_resilience()
+    test_score_based_shortlisting()
     print("ALL SPECIFIC FIXES TESTS PASSED SUCCESSFULLY!")

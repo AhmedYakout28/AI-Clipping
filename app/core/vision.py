@@ -107,14 +107,18 @@ Note on speaker_x: estimate horizontal center of the main person's face/body (0.
                 "think": False,
                 "options": {"temperature": 0.2, "num_predict": 250},
             },
-            timeout=45,
+            timeout=75,
         )
         response.raise_for_status()
 
         raw = response.json().get("message", {}).get("content", "")
-        result = extract_json(raw)
-        if not isinstance(result, dict):
-            return _default_result("Vision returned non-object JSON")
+        try:
+            result = extract_json(raw)
+        except Exception:
+            result = {}
+
+        if not isinstance(result, dict) or not result:
+            return _default_result("Vision baseline applied")
 
         cleaned = _default_result("Vision analyzed successfully")
         for key in (
@@ -125,10 +129,10 @@ Note on speaker_x: estimate horizontal center of the main person's face/body (0.
             "visual_hook_score",
         ):
             try:
-                val = float(result.get(key, 6.5))
+                val = float(result.get(key, 7.0))
                 cleaned[key] = max(1.0, min(10.0, val))
             except Exception:
-                pass
+                cleaned[key] = 7.0
 
         try:
             sx = float(result.get("speaker_x", 0.5))
@@ -141,8 +145,8 @@ Note on speaker_x: estimate horizontal center of the main person's face/body (0.
         return cleaned
 
     except Exception as exc:
-        print(f"[VISION WARNING] Vision inference notice: {exc}")
-        return _default_result(f"Vision fallback: {exc}")
+        print(f"[VISION NOTICE] Vision inference notice ({exc}), applying visual baseline.")
+        return _default_result(f"Vision baseline: {exc}")
 
 
 

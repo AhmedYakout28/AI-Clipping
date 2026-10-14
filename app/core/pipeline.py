@@ -190,10 +190,21 @@ class Pipeline:
         candidates.sort(key=lambda item: item["text_score"], reverse=True)
         _write_json(self.work_dir / "candidates.json", candidates)
 
-        shortlist = candidates[:VISION_CANDIDATES]
+        # Pre-deduplicate so overlapping moments are merged
+        pre_deduped = _deduplicate(candidates)
+
+        # Quality-first filtering: keep candidates that meet the quality bar (SCORE_THRESHOLD)
+        high_quality = [c for c in pre_deduped if c.get("text_score", 0) >= SCORE_THRESHOLD]
+        if len(high_quality) < MIN_CLIPS:
+            high_quality = pre_deduped[:MIN_CLIPS]
+
+        # Dynamically set vision candidates (e.g. 3 to 6 candidates max, based on actual score)
+        shortlist = high_quality[:VISION_CANDIDATES]
+
+        scores_summary = ", ".join(f"{c['text_score']:.1f}/10" for c in shortlist)
         self._progress(
             progress_callback,
-            f"5/7 Vision analysis on {len(shortlist)} candidates (stream only)...",
+            f"5/7 Vision analysis on {len(shortlist)} top-scored moments (Scores: {scores_summary})...",
         )
 
         stream = resolve_video_stream(url)
@@ -201,9 +212,11 @@ class Pipeline:
         for index, candidate in enumerate(shortlist, 1):
             start = candidate["start"]
             end = candidate["end"]
+            cand_score = candidate.get("text_score", 0.0)
+            cand_hook = candidate.get("hook") or candidate.get("reason") or "Highlight"
             self._progress(
                 progress_callback,
-                f"Vision candidate {index}/{len(shortlist)} ({start:.1f}s -> {end:.1f}s)...",
+                f"Vision candidate {index}/{len(shortlist)} [{start:.1f}s -> {end:.1f}s | Score: {cand_score:.1f}/10 | '{cand_hook}']...",
             )
 
             try:
@@ -217,10 +230,14 @@ class Pipeline:
 
                 enriched = dict(candidate)
                 enriched["visual"] = visual
-                enriched["visual_score"] = round(_visual_score(visual), 3)
-                enriched["combined_score"] = round(_combined_score(candidate, visual), 3)
+                enriched["visual_score"] = round(_visual_score(visual), 1)
+                enriched["combined_score"] = round(_combined_score(candidate, visual), 1)
                 enriched["segment_path"] = ""
                 analyzed.append(enriched)
+                self._progress(
+                    progress_callback,
+                    f"  ✓ Candidate {index} final score: {enriched['combined_score']:.1f}/10 (Visual: {enriched['visual_score']:.1f}/10)",
+                )
 
             except Exception as exc:
                 self._progress(
@@ -239,6 +256,12 @@ class Pipeline:
         if len(above) < MIN_CLIPS:
             above = deduped[:MIN_CLIPS]
         final_candidates = above[:MAX_CLIPS]  # hard safety ceiling
+
+        final_scores_str = ", ".join(f"{c['combined_score']:.1f}/10" for c in final_candidates)
+        self._progress(
+            progress_callback,
+            f"Selected {len(final_candidates)} clips for rendering (Scores: {final_scores_str})",
+        )
 
         if not final_candidates:
             raise RuntimeError("No final candidates remained after ranking.")
@@ -281,9 +304,10 @@ class Pipeline:
             visual = candidate.get("visual", {})
             hook = candidate.get("hook") or visual.get("visual_hook", "")
 
+            cand_score = candidate.get("combined_score", candidate.get("text_score", 0.0))
             self._progress(
                 progress_callback,
-                f"Fetching short segment & rendering clip {index}/{len(final_candidates)} [{original_start:.1f}s-{original_end:.1f}s score={candidate.get('combined_score',0):.2f}]...",
+                f"Fetching short segment & rendering clip {index}/{len(final_candidates)} [{original_start:.1f}s-{original_end:.1f}s | Score: {cand_score:.1f}/10 | Hook: '{hook}']...",
             )
 
             # Download temporary short segment (with audio & video combined)
@@ -342,6 +366,7 @@ class Pipeline:
                     settings=render_settings,
                 )
 
+                cand_final_score = round(candidate.get("combined_score", candidate.get("text_score", 7.5)), 1)
                 rendered.append({
                     "file": f"/outputs/{self.job_id}/{output_path.name}",
                     "start": original_start,
@@ -349,9 +374,11 @@ class Pipeline:
                     "duration": round(duration_local, 2),
                     "hook": hook,
                     "reason": candidate.get("reason", ""),
-                    "text_score": candidate.get("text_score", 0),
-                    "visual_score": candidate.get("visual_score", 0),
-                    "combined_score": candidate.get("combined_score", 0),
+                    "score": cand_final_score,
+                    "score_display": f"{cand_final_score:.1f}/10",
+                    "text_score": round(candidate.get("text_score", 0), 1),
+                    "visual_score": round(candidate.get("visual_score", 0), 1),
+                    "combined_score": cand_final_score,
                     "score_source": candidate.get("score_source", "unknown"),
                     "visual": visual,
                 })

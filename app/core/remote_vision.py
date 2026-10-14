@@ -78,9 +78,9 @@ def _ffmpeg_headers(headers: dict[str, str]) -> str | None:
 
 
 def extract_remote_frames(stream: dict[str, Any], start: float, end: float,
-                          count: int = 2, max_side: int = 480) -> list[str]:
+                          count: int = 2, max_side: int = 360) -> list[str]:
     """Extract 2 lightweight JPEGs directly from the remote stream for fast vision inference.
-    Compact frame size (max 480px) and 2 frames fit comfortably inside local VRAM context.
+    Compact frame size (max 360px) and 2 frames fit comfortably inside local VRAM context without timeouts.
     """
     start = max(0.0, float(start))
     end = max(start + 0.25, float(end))
