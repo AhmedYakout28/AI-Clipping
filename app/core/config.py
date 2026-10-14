@@ -1,0 +1,22 @@
+import os
+from pathlib import Path
+from dotenv import load_dotenv
+ROOT=Path(__file__).resolve().parents[2]
+load_dotenv(ROOT/'.env')
+DOWNLOADS=ROOT/'downloads'; WORK=ROOT/'work'; OUTPUTS=ROOT/'outputs'
+for d in (DOWNLOADS,WORK,OUTPUTS): d.mkdir(parents=True,exist_ok=True)
+OLLAMA_URL=os.getenv('OLLAMA_URL','http://127.0.0.1:11434').rstrip('/')
+OLLAMA_TEXT_MODEL=os.getenv('OLLAMA_TEXT_MODEL','qwen3:4b')
+OLLAMA_VISION_MODEL=os.getenv('OLLAMA_VISION_MODEL','qwen3-vl:4b')
+WHISPER_MODEL=os.getenv('WHISPER_MODEL','base')
+MIN_CLIPS=max(1,int(os.getenv('MIN_CLIPS','3')))
+MAX_CLIPS=max(MIN_CLIPS,int(os.getenv('MAX_CLIPS','20')))
+SCORE_THRESHOLD=float(os.getenv('SCORE_THRESHOLD','3.5'))
+DISCOVERY_COUNT=max(MIN_CLIPS*5,int(os.getenv('DISCOVERY_COUNT','25')))
+VISION_CANDIDATES=max(MIN_CLIPS*3,int(os.getenv('VISION_CANDIDATES','15')))
+CLIP_MIN_SECONDS=max(10.0,float(os.getenv('CLIP_MIN_SECONDS','25')))
+CLIP_MAX_SECONDS=max(CLIP_MIN_SECONDS,float(os.getenv('CLIP_MAX_SECONDS','60')))
+VISION_ENABLED=os.getenv('VISION_ENABLED','true').lower() in {'1','true','yes','on'}
+VISION_FRAMES_PER_CLIP=max(1,int(os.getenv('VISION_FRAMES_PER_CLIP','3')))
+OUTPUT_WIDTH=int(os.getenv('OUTPUT_WIDTH','1080')); OUTPUT_HEIGHT=int(os.getenv('OUTPUT_HEIGHT','1920'))
+DEFAULT_SETTINGS={'aspect':'9:16','width':OUTPUT_WIDTH,'height':OUTPUT_HEIGHT,'font':'Impact','font_size':72,'caption_color':'#FFFFFF','highlight_color':'#00D7FF','outline_color':'#0A0A0A','caption_position':'bottom','blur':True,'blur_strength':20,'brightness':0.0,'contrast':1.0,'saturation':1.0,'zoom':True,'zoom_max':1.12,'emoji':False,'replay':False,'freeze':False,'sfx':False,'music':False,'transition':True}

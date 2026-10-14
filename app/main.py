@@ -1,0 +1,163 @@
+from pathlib import Path
+import shutil
+import threading
+import uuid
+
+from fastapi import BackgroundTasks, FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from .core.config import (
+    DOWNLOADS,
+    OLLAMA_TEXT_MODEL,
+    OLLAMA_URL,
+    OLLAMA_VISION_MODEL,
+    OUTPUTS,
+    VISION_ENABLED,
+    WHISPER_MODEL,
+)
+from .core.pipeline import Pipeline
+from .core.utils import tool_exists
+
+
+app = FastAPI(title="AIClipAgent", version="1.1.0")
+BASE = Path(__file__).parent
+
+OUTPUTS.mkdir(parents=True, exist_ok=True)
+app.mount("/outputs", StaticFiles(directory=str(OUTPUTS)), name="outputs")
+
+jobs = {}
+jobs_lock = threading.Lock()
+
+
+class JobIn(BaseModel):
+    url: str
+    settings: dict | None = None
+
+
+def _set_status(job_id, **updates):
+    with jobs_lock:
+        jobs.setdefault(job_id, {"job_id": job_id})
+        jobs[job_id].update(updates)
+
+
+def _run_job(job_id, worker):
+    try:
+        _set_status(job_id, status="running", message="Starting...")
+        result = worker(
+            lambda message: _set_status(
+                job_id,
+                status="running",
+                message=message,
+            )
+        )
+        payload = dict(result or {})
+        payload.pop("job_id", None)
+        _set_status(job_id, status="done", message="DONE", **payload)
+    except Exception as exc:
+        _set_status(job_id, status="error", message=str(exc))
+
+
+def _run_url(job_id, url, settings=None):
+    pipeline = Pipeline(job_id)
+    _run_job(job_id, lambda progress: pipeline.run(url, progress, settings=settings))
+
+
+def _run_file(job_id, source, settings=None):
+    pipeline = Pipeline(job_id)
+    _run_job(job_id, lambda progress: pipeline.run_local(source, progress, settings=settings))
+
+
+@app.get("/", response_class=HTMLResponse)
+def index():
+    return (BASE / "static" / "index.html").read_text(encoding="utf-8")
+
+
+@app.get("/api/health")
+def health():
+    ollama = False
+    try:
+        import requests
+        response = requests.get(f"{OLLAMA_URL}/api/tags", timeout=3)
+        ollama = response.ok
+    except Exception:
+        pass
+
+    return {
+        "ok": True,
+        "ffmpeg": tool_exists("ffmpeg"),
+        "ffprobe": tool_exists("ffprobe"),
+        "ollama": ollama,
+        "text_model": OLLAMA_TEXT_MODEL,
+        "vision_model": OLLAMA_VISION_MODEL,
+        "whisper_model": WHISPER_MODEL,
+        "vision_enabled": VISION_ENABLED,
+    }
+
+
+@app.get("/api/settings")
+def get_settings():
+    from .core.config import DEFAULT_SETTINGS
+    return dict(DEFAULT_SETTINGS)
+
+
+@app.post("/api/settings")
+def update_settings(data: dict):
+    from .core.config import DEFAULT_SETTINGS
+    DEFAULT_SETTINGS.update({k: v for k, v in data.items() if v is not None})
+    return dict(DEFAULT_SETTINGS)
+
+
+@app.post("/api/jobs")
+def create_job(data: JobIn, bg: BackgroundTasks):
+    url = data.url.strip()
+    if not url.startswith(("http://", "https://")):
+        raise HTTPException(400, "Enter a valid http/https video URL.")
+
+    job_id = uuid.uuid4().hex[:12]
+    with jobs_lock:
+        jobs[job_id] = {
+            "job_id": job_id,
+            "status": "queued",
+            "message": "Queued",
+        }
+
+    bg.add_task(_run_url, job_id, url, data.settings)
+    return jobs[job_id]
+
+
+@app.post("/api/jobs/upload")
+async def upload_job(bg: BackgroundTasks, file: UploadFile = File(...)):
+    allowed = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
+    filename = file.filename or "upload.mp4"
+    extension = Path(filename).suffix.lower()
+
+    if extension not in allowed:
+        raise HTTPException(400, "Unsupported video format.")
+
+    job_id = uuid.uuid4().hex[:12]
+    source = DOWNLOADS / job_id / f"source{extension}"
+    source.parent.mkdir(parents=True, exist_ok=True)
+
+    with source.open("wb") as target:
+        shutil.copyfileobj(file.file, target)
+
+    with jobs_lock:
+        jobs[job_id] = {
+            "job_id": job_id,
+            "status": "queued",
+            "message": "Uploaded. Queued for processing.",
+        }
+
+    bg.add_task(_run_file, job_id, source)
+    return jobs[job_id]
+
+
+@app.get("/api/jobs/{job_id}")
+def status(job_id: str):
+    with jobs_lock:
+        item = jobs.get(job_id)
+        if item is None:
+            raise HTTPException(404, "Job not found")
+        return dict(item)
