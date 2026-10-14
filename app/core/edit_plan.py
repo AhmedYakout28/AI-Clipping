@@ -5,18 +5,28 @@ from .hook import generate_hooks, choose_hook
 import requests
 
 
+from .utils import extract_json
+
+
 def _json_response(model: str, prompt: str) -> dict[str, Any] | None:
     try:
-        r = requests.post(f'{config.OLLAMA_URL}/api/generate', json={
-            'model': model, 'prompt': prompt, 'stream': False, 'format': 'json',
-            'options': {'temperature': 0.4, 'num_predict': 1500},
-        }, timeout=120)
+        r = requests.post(f'{config.OLLAMA_URL}/api/chat', json={
+            'model': model,
+            'messages': [{'role': 'user', 'content': prompt}],
+            'stream': False,
+            'format': 'json',
+            'think': False,
+            'options': {'temperature': 0.3, 'num_predict': 1500},
+        }, timeout=60)
         r.raise_for_status()
-        raw = r.json().get('response', '{}')
-        data = json.loads(raw) if isinstance(raw, str) else raw
+        content = r.json().get('message', {}).get('content', '{}')
+        data = extract_json(content) if isinstance(content, str) else content
         return data if isinstance(data, dict) else None
-    except Exception:
+    except Exception as exc:
+        print(f"[EDIT_PLAN WARNING] Ollama edit plan generation failed: {exc}")
         return None
+
+
 
 
 def _safe_float(v, default=0.0):
@@ -198,7 +208,8 @@ def build_edit_plan(segments, candidate, visual=None, settings=None):
         mood = 'dramatic'
     elif 'funny' in transcript_lower or 'lol' in transcript_lower or 'joke' in transcript_lower:
         mood = 'upbeat'
-    plan['music'] = {'enabled': duration > 20, 'duck_level': 0.25, 'track': mood}
+    # Disable music ducking since no external music track is mixed in (keeps voice at 100% volume)
+    plan['music'] = {'enabled': False, 'duck_level': 1.0, 'track': mood}
 
     # Transition
     plan['transition'] = {'enabled': True, 'type': 'fade', 'duration': 0.3}

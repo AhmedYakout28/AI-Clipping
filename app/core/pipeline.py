@@ -15,7 +15,7 @@ from .config import (
     CLIP_MAX_SECONDS,
     SCORE_THRESHOLD,
 )
-from .downloader import inspect_source, download_audio
+from .downloader import inspect_source, download_audio, download_segment
 from .transcriber import transcribe, shift_segments, correct_boundaries
 from .boundary import refine_candidate
 from .selector import select_candidates
@@ -258,37 +258,32 @@ class Pipeline:
 
         _write_json(self.work_dir / "final_candidates.json", final_candidates)
 
-        # Re-resolve stream URL fresh before rendering.
-        # YouTube CDN URLs expire within minutes — the URL resolved during
-        # vision analysis is likely stale by the time we reach rendering.
-        self._progress(progress_callback, "7/7 Resolving fresh stream URL for rendering...")
-        try:
-            fresh_stream = resolve_video_stream(url)
-            render_source = fresh_stream["url"]
-            stream_headers = fresh_stream.get("http_headers", {})
-        except Exception as exc:
-            self._progress(progress_callback, f"Fresh stream resolve failed ({exc}), retrying with original...")
-            render_source = stream["url"]
-            stream_headers = stream.get("http_headers", {})
-
-        self._progress(progress_callback, f"Rendering {len(final_candidates)} clip(s) from stream...")
+        self._progress(progress_callback, f"7/7 Rendering {len(final_candidates)} clip(s) with full audio (temporary segments)...")
         rendered = []
+        failed_clips = []
+        warnings = []
+        job_log_lines = []
+
+        def _log(msg):
+            job_log_lines.append(msg)
+            try:
+                (self.work_dir / "job.log").write_text("\n".join(job_log_lines), encoding="utf-8")
+            except Exception:
+                pass
+
+        _log(f"Starting render of {len(final_candidates)} clips for job {self.job_id}")
 
         for index, candidate in enumerate(final_candidates, 1):
             original_start = float(candidate["start"])
             original_end = float(candidate["end"])
             duration_local = max(0.5, original_end - original_start)
 
+            # Subtitles are relative to clip start (0.0 -> duration_local)
             local_segments = shift_segments(
                 segments,
                 original_start,
                 original_end,
             )
-
-            local_clip = {
-                "start": original_start,
-                "end": original_end,
-            }
 
             output_path = self.output_dir / f"clip_{index:02d}.mp4"
             visual = candidate.get("visual", {})
@@ -296,11 +291,45 @@ class Pipeline:
 
             self._progress(
                 progress_callback,
-                f"Rendering clip {index}/{len(final_candidates)} [{original_start:.1f}s-{original_end:.1f}s score={candidate.get('combined_score',0):.2f}]...",
+                f"Fetching short segment & rendering clip {index}/{len(final_candidates)} [{original_start:.1f}s-{original_end:.1f}s score={candidate.get('combined_score',0):.2f}]...",
             )
 
+            # Download temporary short segment (with audio & video combined)
+            # Add 2.0s padding before and after to guarantee keyframe precision
+            seg_start = max(0.0, original_start - 2.0)
+            seg_end = min(duration or (original_end + 30.0), original_end + 2.0)
+
+            temp_segment = None
+            try:
+                temp_segment = download_segment(url, seg_start, seg_end, self.download_dir, index)
+            except Exception as exc:
+                warn_msg = f"Segment download for clip {index} failed ({exc}), attempting stream fallback..."
+                warnings.append(warn_msg)
+                _log(warn_msg)
+                self._progress(progress_callback, warn_msg)
+
+            # Setup source and seek offsets
+            if temp_segment and Path(temp_segment).exists():
+                render_source = str(temp_segment)
+                clip_rel_start = original_start - seg_start
+                clip_rel_end = original_end - seg_start
+                local_clip = {
+                    "start": clip_rel_start,
+                    "end": clip_rel_end,
+                }
+                stream_headers = None
+            else:
+                # Stream fallback
+                render_source = stream["url"]
+                local_clip = {
+                    "start": original_start,
+                    "end": original_end,
+                }
+                stream_headers = stream.get("http_headers", {})
+
             render_settings = dict(settings or {})
-            render_settings["stream_headers"] = stream_headers
+            if stream_headers:
+                render_settings["stream_headers"] = stream_headers
 
             try:
                 render_clip(
@@ -326,14 +355,28 @@ class Pipeline:
                     "text_score": candidate.get("text_score", 0),
                     "visual_score": candidate.get("visual_score", 0),
                     "combined_score": candidate.get("combined_score", 0),
+                    "score_source": candidate.get("score_source", "unknown"),
                     "visual": visual,
                 })
+                _log(f"Successfully rendered clip {index} -> {output_path.name} ({duration_local:.1f}s)")
 
             except Exception as exc:
-                self._progress(
-                    progress_callback,
-                    f"Clip {index} render failed ({exc}), skipping...",
-                )
+                err_msg = f"Clip {index} render failed ({exc})"
+                self._progress(progress_callback, f"{err_msg}, skipping...")
+                _log(err_msg)
+                failed_clips.append({
+                    "index": index,
+                    "start": original_start,
+                    "end": original_end,
+                    "error": str(exc),
+                })
+            finally:
+                # STRICT RULE: Delete temporary segment immediately after render
+                if temp_segment and Path(temp_segment).exists():
+                    try:
+                        Path(temp_segment).unlink(missing_ok=True)
+                    except Exception as e:
+                        _log(f"Temp cleanup notice: {e}")
 
         result = {
             "job_id": self.job_id,
@@ -342,10 +385,14 @@ class Pipeline:
             "candidate_count": len(candidates),
             "visual_candidate_count": len(shortlist),
             "final_clip_count": len(rendered),
+            "failed_clip_count": len(failed_clips),
+            "failed_clips": failed_clips,
+            "warnings": warnings,
             "clips": rendered,
         }
         _write_json(self.output_dir / "manifest.json", result)
         self._progress(progress_callback, "DONE")
+
         return result
 
     def _run_local(self, video_path, progress_callback, settings=None):

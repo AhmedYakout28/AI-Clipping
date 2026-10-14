@@ -139,13 +139,13 @@ def download_segment(url, start, end, out_dir, index):
 
     options = {
         **_common_options(),
-        "format": "bv*[height<=720]+ba/b[height<=720]/b",
+        "format": "bv*[height<=1080]+ba/b[height<=1080]/b",
         "merge_output_format": "mp4",
         "outtmpl": str(base) + ".%(ext)s",
         "download_ranges": download_range_func(None, [(start, end)]),
         "force_keyframes_at_cuts": True,
-        "quiet": False,
-        "no_warnings": False,
+        "quiet": True,
+        "no_warnings": True,
         "postprocessors": [],
         "external_downloader_args": {
             "ffmpeg": ["-http_seekable", "1"],
@@ -165,38 +165,6 @@ def download_segment(url, start, end, out_dir, index):
 
 
 def download_full_source(url, out_dir, progress_hook=None):
-    """Download the complete source video at highest available quality."""
-    out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
+    """Explicitly disabled to enforce user rule: NO full video download."""
+    raise RuntimeError("Full video download is strictly prohibited by project policy.")
 
-    base = out_dir / "source_full"
-    existing = _find_segment(base)
-    if existing:
-        return existing
-
-    def hook(d):
-        if progress_hook and d.get('status') == 'downloading':
-            percent = d.get('_percent_str', '').strip()
-            speed = d.get('_speed_str', '').strip()
-            eta = d.get('_eta_str', '').strip()
-            progress_hook(f"Downloading full source: {percent} at {speed}, ETA {eta}")
-
-    options = {
-        **_common_options(),
-        "format": "bv*[height<=2160]+ba/b[height<=2160]/bv*+ba/b",
-        "merge_output_format": "mp4",
-        "outtmpl": str(base) + ".%(ext)s",
-        "quiet": False,
-        "no_warnings": False,
-        "postprocessors": [],
-        "progress_hooks": [hook] if progress_hook else [],
-    }
-
-    with yt_dlp.YoutubeDL(options) as ydl:
-        ydl.download([url])
-
-    result = _find_segment(base)
-    if result:
-        return result
-
-    raise FileNotFoundError("Full source download finished but no video file was found.")

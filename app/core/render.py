@@ -98,18 +98,26 @@ def _make_ass(segments, clip_start, clip_end, path: Path, settings, hook_text: s
     """
     W = int(settings.get('width', config.OUTPUT_WIDTH))
     H = int(settings.get('height', config.OUTPUT_HEIGHT))
-    fs = int(settings.get('font_size', 72))
+    fs = int(settings.get('font_size', 70))
     font = str(settings.get('font', 'Impact'))
     cap_color = _hex_to_ass(settings.get('caption_color', '#FFFFFF'))
     hi_color = _hex_to_ass(settings.get('highlight_color', '#00D7FF'))
-    outline_color = _hex_to_ass(settings.get('outline_color', '#0A0A0A'))
+    outline_color = _hex_to_ass(settings.get('outline_color', '#000000'))
+    hook_color = _hex_to_ass(settings.get('hook_color', '#FFD400'))  # Bold Viral Yellow
 
-    # Hook: same font as caption, slightly smaller, top-center anchor (an8)
-    hook_fs = int(fs * 0.88)
+    # Dynamic placement based on the foreground video's position in 9:16 canvas
+    src_w = float(settings.get('src_w') or 16)
+    src_h = float(settings.get('src_h') or 9)
+    fg_h = int(W * src_h / src_w) if src_w else int(W * 9 / 16)
+    fg_top = max(0, (H - fg_h) // 2)
+    fg_bottom = fg_top + fg_h
 
-    # Caption bottom margin — place captions comfortably inside the frame
-    cap_margin_v = int(H * 0.10)   # 10% from bottom edge
-    hook_margin_v = int(H * 0.04)  # 4% from top edge
+    # Caption sits inside the lower third of the actual foreground video frame
+    cap_margin_v = max(120, (H - fg_bottom) + int(fg_h * 0.12))
+
+    # Hook: Bold, viral yellow, slightly larger font, sits in blurred area right ABOVE the video
+    hook_fs = int(fs * 0.95)
+    hook_margin_v = max(60, fg_top - int(hook_fs * 1.6))
 
     lines = [
         '[Script Info]',
@@ -121,12 +129,12 @@ def _make_ass(segments, clip_start, clip_end, path: Path, settings, hook_text: s
         '[V4+ Styles]',
         'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, '
         'Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-        # Caption: bottom-center (an2), bold, thick outline, slight drop shadow
-        f'Style: Caption,{font},{fs},{cap_color},{hi_color},{outline_color},&H00000000,'
-        f'1,0,1,3,1,2,40,40,{cap_margin_v},1',
-        # Hook: top-center (an8), same font, highlight color for impact
-        f'Style: Hook,{font},{hook_fs},{hi_color},{hi_color},{outline_color},&H00000000,'
-        f'1,0,1,3,1,8,40,40,{hook_margin_v},1',
+        # Caption: bottom-center (an2), bold, thick outline, positioned on foreground video
+        f'Style: Caption,{font},{fs},{cap_color},{hi_color},{outline_color},&H90000000,'
+        f'1,0,1,4,2,2,40,40,{cap_margin_v},1',
+        # Hook: top-center (an8), Bold Viral Yellow, thick outline, positioned right above video
+        f'Style: Hook,{font},{hook_fs},{hook_color},{hook_color},&H00000000,&H90000000,'
+        f'1,0,1,4,2,8,40,40,{hook_margin_v},1',
         '',
         '[Events]',
         'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
@@ -135,13 +143,14 @@ def _make_ass(segments, clip_start, clip_end, path: Path, settings, hook_text: s
     dur = max(0.05, clip_end - clip_start)
 
     # ── HOOK ────────────────────────────────────────────────────────────────
-    # Displayed for the full clip duration at the top (layer 10)
+    # Displayed for the full clip duration at top above video (layer 10)
     if hook_text:
         safe_hook = _esc_ass(hook_text)
         lines.append(
             f'Dialogue: 10,0:00:00.00,{_ass_time(dur)},Hook,,0,0,0,,'
-            f'{{\\an8}}{safe_hook}'
+            f'{{\\an8\\bord4\\shad2}}{safe_hook}'
         )
+
 
     # ── CAPTIONS (sentence-level with active-word color) ─────────────────
     # Collect all word-level data from segments
@@ -446,5 +455,25 @@ def render_clip(
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=360)
         if p.returncode not in (0,):
             raise RuntimeError('ffmpeg render failed:\n' + p.stderr[-6000:])
+
+    # Post-render validation: verify output exists, has size > 10KB, and has audio
+    if not out_path.exists() or out_path.stat().st_size < 10000:
+        raise RuntimeError(f"Render produced empty or corrupted file: {out_path}")
+
+    try:
+        probe = subprocess.run([
+            'ffprobe', '-v', 'error',
+            '-show_entries', 'stream=codec_type,duration',
+            '-of', 'json', str(out_path)
+        ], capture_output=True, text=True, timeout=15)
+        if probe.returncode == 0:
+            import json as _json
+            pdata = _json.loads(probe.stdout)
+            streams = pdata.get('streams', [])
+            has_audio = any(s.get('codec_type') == 'audio' for s in streams)
+            if not has_audio:
+                print(f"[RENDER WARNING] Rendered clip {out_path.name} does not contain an audio stream.")
+    except Exception as exc:
+        print(f"[RENDER CHECK NOTE] ffprobe check: {exc}")
 
     return str(out_path)

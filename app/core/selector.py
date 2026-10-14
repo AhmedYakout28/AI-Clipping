@@ -201,16 +201,26 @@ def _fallback(segments):
             if float(s["end"]) > start and float(s["start"]) < end
         ).strip()
 
+        # Calculate varied, dynamic scores based on actual content
+        raw_score = _score_text(body)
+        body_lower = body.lower()
+        h_score = round(min(9.5, max(3.0, 4.0 + (raw_score * 0.35))), 1)
+        p_score = round(min(9.0, max(2.5, 3.5 + (2.0 if any(k in body_lower for k in ["finally", "result", "truth", "so", "because", "أخيرا", "نتيجة"]) else 0.0))), 1)
+        e_score = round(min(9.0, max(2.0, 3.0 + (2.5 if any(k in body_lower for k in ["crazy", "insane", "love", "hate", "never", "best", "worst", "مجنون", "صادم"]) else 0.0))), 1)
+        c_score = round(min(9.5, max(3.0, 4.0 + (2.5 if any(k in body_lower for k in ["why", "how", "what", "secret", "did you know", "لماذا", "كيف", "سر"]) else 0.0))), 1)
+        comp_score = 7.0 if len(body.split()) >= 25 else 5.0
+
         candidates.append({
             "start": start,
             "end": end,
-            "hook": body[:90],
-            "reason": "Deterministic fallback candidate",
-            "hook_score": 5,
-            "payoff_score": 5,
-            "completeness_score": 5,
-            "emotion_score": 3,
-            "curiosity_score": 5,
+            "hook": body[:60].strip(),
+            "reason": "Dynamic heuristic candidate",
+            "hook_score": h_score,
+            "payoff_score": p_score,
+            "completeness_score": comp_score,
+            "emotion_score": e_score,
+            "curiosity_score": c_score,
+            "score_source": "heuristic_fallback",
         })
 
         if len(candidates) >= DISCOVERY_COUNT * 2:
@@ -223,7 +233,7 @@ def _fallback(segments):
     ])[:DISCOVERY_COUNT]
 
 
-def _build_discovery_context(segments, max_windows=32, window_seconds=60.0):
+def _build_discovery_context(segments, max_windows=20, window_seconds=60.0):
     """Create a compact, timeline-spanning transcript for the local model."""
     if not segments:
         return ""
@@ -309,12 +319,14 @@ Return exactly:
                 ],
                 "stream": False,
                 "format": "json",
+                "think": False,
                 "options": {
                     "temperature": 0.2,
-                    "num_ctx": 8192,
+                    "num_ctx": 4096,
+                    "num_predict": 1000,
                 },
             },
-            timeout=300,
+            timeout=90,
         )
         response.raise_for_status()
 
@@ -325,16 +337,18 @@ Return exactly:
         for item in raw:
             normalized = _normalize_candidate(item, duration)
             if normalized:
+                normalized["score_source"] = "ollama"
                 candidates.append(normalized)
 
         candidates = _dedupe(candidates)
         if candidates:
             return candidates[:DISCOVERY_COUNT]
 
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"[SELECTOR WARNING] Ollama candidate discovery failed: {exc}, using dynamic heuristic fallback")
 
     return _fallback(segments)
+
 
 
 # Backward-compatible names for old code/tests.
