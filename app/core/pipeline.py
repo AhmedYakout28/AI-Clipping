@@ -311,13 +311,10 @@ class Pipeline:
             )
 
             # Download temporary short segment (with audio & video combined)
-            # Add 2.0s padding before and after to guarantee keyframe precision
-            seg_start = max(0.0, original_start - 2.0)
-            seg_end = min(duration or (original_end + 30.0), original_end + 2.0)
-
+            # Pass original_start and original_end directly to ensure 0.0s absolute sync with shifted subtitles
             temp_segment = None
             try:
-                temp_segment = download_segment(url, seg_start, seg_end, self.download_dir, index)
+                temp_segment = download_segment(url, original_start, original_end, self.download_dir, index)
             except Exception as exc:
                 warn_msg = f"Segment download for clip {index} failed ({exc}), attempting stream fallback..."
                 warnings.append(warn_msg)
@@ -327,11 +324,9 @@ class Pipeline:
             # Setup source and seek offsets
             if temp_segment and Path(temp_segment).exists():
                 render_source = str(temp_segment)
-                clip_rel_start = original_start - seg_start
-                clip_rel_end = original_end - seg_start
                 local_clip = {
-                    "start": clip_rel_start,
-                    "end": clip_rel_end,
+                    "start": 0.0,
+                    "end": duration_local,
                 }
                 stream_headers = None
             else:

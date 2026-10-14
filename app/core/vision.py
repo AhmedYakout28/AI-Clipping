@@ -77,20 +77,28 @@ def analyze_frames(frames, out_dir):
         for path in frames[:2]  # Cap at 2 frames to stay well within 4096 context window
     ]
 
-    prompt = """Analyze these 2 candidate frames from a short video clip.
-Evaluate visual interest, camera framing, and identify the main speaking person.
+    prompt = """Analyze these candidate frames from a short-form video clip (OpusClip AI Director mode).
+Evaluate visual virality, speaker engagement, and facial/body framing.
+
+EVALUATION CRITERIA:
+1. visual_score (1-10): Overall visual appeal, sharpness, camera angle, and professional lighting.
+2. movement_score (1-10): Physical gestures, kinetic energy, or dynamic camera motion.
+3. reaction_score (1-10): Facial expression intensity (shock, excitement, laughter, intense focus).
+4. energy_score (1-10): Charisma and visual presence of the speaker.
+5. speaker_x (0.0-1.0): Exact horizontal center of the main speaking person's head/face (0.1=far left, 0.5=dead center, 0.9=far right).
+6. visual_hook: A catchy 3-5 word phrase describing the visual highlight if applicable.
+7. layout: "center", "left", or "right" based on speaker position.
 
 Return ONLY a JSON object:
 {
-  "visual_score": 1-10,
-  "movement_score": 1-10,
-  "reaction_score": 1-10,
-  "energy_score": 1-10,
-  "speaker_x": 0.0 to 1.0,
-  "visual_hook": "short 3-5 word phrase if something visually interesting is visible",
-  "layout": "center|left|right"
-}
-Note on speaker_x: estimate horizontal center of the main person's face/body (0.2=left, 0.5=center, 0.8=right)."""
+  "visual_score": 8.5,
+  "movement_score": 7.5,
+  "reaction_score": 8.0,
+  "energy_score": 8.0,
+  "speaker_x": 0.50,
+  "visual_hook": "Shocking Reaction",
+  "layout": "center"
+}"""
 
     try:
         response = requests.post(

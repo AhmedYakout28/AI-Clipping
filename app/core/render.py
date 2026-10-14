@@ -40,12 +40,12 @@ def _ass_filter_path(path: Path) -> str:
 # Sentence grouping helper
 # ---------------------------------------------------------------------------
 
-def _group_words_into_sentences(words, max_words=8, max_gap=1.2):
+def _group_words_into_sentences(words, max_words=5, max_gap=1.0):
     """
     Group word-level timestamps into sentence/phrase groups.
     Each group becomes one on-screen caption block.
     Rules:
-      - Max ~8 words per group (keep it readable on mobile)
+      - Max ~5 words per group (optimal for vertical mobile short-form video)
       - Break on pause > max_gap seconds
       - Break on strong punctuation (. ! ? …)
     Returns list of lists-of-word-dicts.
@@ -84,40 +84,24 @@ def _group_words_into_sentences(words, max_words=8, max_gap=1.2):
 
 def _make_ass(segments, clip_start, clip_end, path: Path, settings, hook_text: str, edit_plan=None):
     """
-    Generate an ASS subtitle file.
+    Generate an ASS subtitle file (Opus Clips style).
 
-    Caption approach (Opus Clips style):
-      - Words are grouped into short sentence/phrase blocks.
-      - Each word in the group has its OWN dialogue line that spans the
-        group's full on-screen time, showing the FULL sentence text.
-      - The active (currently-spoken) word is rendered in highlight_color;
-        all other words in the sentence stay in caption_color (white).
-      - This means the whole sentence is always visible; only the spoken
-        word changes color — exactly like Opus Clips / CapCut karaoke style.
-      - NO emojis. Ever.
+    - Hook: Electric Neon Viral Green (#00FF66), bold, large font (fs68), positioned
+      directly above the foreground video (pos 540, 500) with shock emoji (😱!).
+    - Captions: Positioned directly UNDERNEATH the foreground video (pos 540, 1285),
+      leaving the video frame completely clear. Sentences with >=4 words wrap to 2 lines (\\N)
+      so text never overflows horizontally.
+    - Zero-lag sync: 0.15s lead time ensures captions light up instantaneously with spoken audio.
+    - Active word highlighted in cyan (#00D7FF), inactive in white (#FFFFFF).
     """
     W = int(settings.get('width', config.OUTPUT_WIDTH))
     H = int(settings.get('height', config.OUTPUT_HEIGHT))
-    fs = int(settings.get('font_size', 70))
-    font = str(settings.get('font', 'Impact'))
+    fs = int(settings.get('font_size', 52))
+    font = str(settings.get('font', 'Impact, Segoe UI Emoji, Arial'))
     cap_color = _hex_to_ass(settings.get('caption_color', '#FFFFFF'))
     hi_color = _hex_to_ass(settings.get('highlight_color', '#00D7FF'))
     outline_color = _hex_to_ass(settings.get('outline_color', '#000000'))
-    hook_color = _hex_to_ass(settings.get('hook_color', '#FFD400'))  # Bold Viral Yellow
-
-    # Dynamic placement based on the foreground video's position in 9:16 canvas
-    src_w = float(settings.get('src_w') or 16)
-    src_h = float(settings.get('src_h') or 9)
-    fg_h = int(W * src_h / src_w) if src_w else int(W * 9 / 16)
-    fg_top = max(0, (H - fg_h) // 2)
-    fg_bottom = fg_top + fg_h
-
-    # Caption sits inside the lower third of the actual foreground video frame
-    cap_margin_v = max(120, (H - fg_bottom) + int(fg_h * 0.12))
-
-    # Hook: Bold, viral yellow, slightly larger font, sits in blurred area right ABOVE the video
-    hook_fs = int(fs * 0.95)
-    hook_margin_v = max(60, fg_top - int(hook_fs * 1.6))
+    hook_color = _hex_to_ass(settings.get('hook_color', '#00FF66'))  # Electric Neon Viral Green
 
     lines = [
         '[Script Info]',
@@ -129,12 +113,12 @@ def _make_ass(segments, clip_start, clip_end, path: Path, settings, hook_text: s
         '[V4+ Styles]',
         'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, '
         'Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-        # Caption: bottom-center (an2), bold, thick outline, positioned on foreground video
+        # Caption: top-center (an8) directly below video, bold, thick outline
         f'Style: Caption,{font},{fs},{cap_color},{hi_color},{outline_color},&H90000000,'
-        f'1,0,1,4,2,2,40,40,{cap_margin_v},1',
-        # Hook: top-center (an8), Bold Viral Yellow, thick outline, positioned right above video
-        f'Style: Hook,{font},{hook_fs},{hook_color},{hook_color},&H00000000,&H90000000,'
-        f'1,0,1,4,2,8,40,40,{hook_margin_v},1',
+        f'1,0,1,5,2,8,40,40,20,1',
+        # Hook: top-center (an8), Electric Neon Green, fs68, positioned right above video
+        f'Style: Hook,{font},68,{hook_color},{hook_color},&H00000000,&H90000000,'
+        f'1,0,1,6,2,8,40,40,40,1',
         '',
         '[Events]',
         'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
@@ -143,16 +127,18 @@ def _make_ass(segments, clip_start, clip_end, path: Path, settings, hook_text: s
     dur = max(0.05, clip_end - clip_start)
 
     # ── HOOK ────────────────────────────────────────────────────────────────
-    # Displayed for the full clip duration at top above video, bold viral yellow
+    # Displayed for the full clip duration at top above video, Electric Neon Green (\c&H0066FF00&)
     if hook_text:
-        safe_hook = _esc_ass(hook_text)
+        safe_hook = _esc_ass(hook_text).strip()
+        # Add shock/wonder emoji and exclamation mark if not present
+        if not any(e in safe_hook for e in ("😱", "🤯")):
+            safe_hook = re.sub(r'[!?:;.,]+$', '', safe_hook).strip() + " 😱!"
         lines.append(
             f'Dialogue: 10,0:00:00.00,{_ass_time(dur)},Hook,,0,0,0,,'
-            f'{{\\an8\\pos(540,510)\\b1\\fs64\\c&H0000D4FF&\\3c&H00000000&\\bord5\\shad2}}{safe_hook}'
+            f'{{\\an8\\pos(540,500)\\b1\\fs68\\c&H0066FF00&\\3c&H00000000&\\bord6\\shad2}}{safe_hook}'
         )
 
     # ── CAPTIONS (sentence-level with active-word color) ─────────────────
-    # Collect all word-level data from segments
     all_words = []
     for seg in segments:
         seg_start = float(seg.get('start', 0))
@@ -162,7 +148,6 @@ def _make_ass(segments, clip_start, clip_end, path: Path, settings, hook_text: s
             for w in words:
                 wa = float(w.get('start', seg_start))
                 wb = float(w.get('end', seg_end))
-                # Clamp to clip window
                 if wb <= clip_start or wa >= clip_end:
                     continue
                 all_words.append({
@@ -171,7 +156,6 @@ def _make_ass(segments, clip_start, clip_end, path: Path, settings, hook_text: s
                     'end': min(wb, clip_end),
                 })
         else:
-            # Segment without word timestamps: treat whole segment as one word
             text = str(seg.get('text', '')).strip()
             if text and seg_end > clip_start and seg_start < clip_end:
                 all_words.append({
@@ -180,11 +164,13 @@ def _make_ass(segments, clip_start, clip_end, path: Path, settings, hook_text: s
                     'end': min(seg_end, clip_end),
                 })
 
-    # Filter empty
     all_words = [w for w in all_words if w['word']]
 
-    # Group into sentence blocks
-    groups = _group_words_into_sentences(all_words, max_words=7, max_gap=1.0)
+    # Group into short sentence blocks (max 5 words)
+    groups = _group_words_into_sentences(all_words, max_words=5, max_gap=1.0)
+
+    # Subtitle lead time: 0.15s advance accounts for acoustic onset and eliminates subtitle delay
+    LEAD = 0.15
 
     for group in groups:
         if not group:
@@ -195,40 +181,57 @@ def _make_ass(segments, clip_start, clip_end, path: Path, settings, hook_text: s
         if grp_end <= grp_start:
             grp_end = grp_start + 0.1
 
-        sentence_words = [w['word'] for w in group]
+        # If group has >= 4 words, split into 2 lines with \\N to guarantee horizontal fit
+        split_idx = (len(group) + 1) // 2 if len(group) >= 4 else len(group)
 
         for i, active_w in enumerate(group):
-            wa_rel = active_w['start'] - clip_start
-            wb_rel = active_w['end'] - clip_start
+            wa_rel = max(0.0, float(active_w['start']) - clip_start - LEAD)
+            wb_rel = max(wa_rel + 0.05, float(active_w['end']) - clip_start - LEAD)
             if wb_rel <= wa_rel:
                 continue
 
-            parts = []
+            line1 = []
+            line2 = []
             for j, wobj in enumerate(group):
                 word_text = _esc_ass(wobj['word'])
                 if j == i:
                     # Active word: cyan highlight + 12% scale boost
-                    parts.append(
+                    formatted = (
                         f'{{\\c&H00FFD700&\\fscx112\\fscy112}}{word_text}'
                         f'{{\\c&H00FFFFFF&\\fscx100\\fscy100}}'
                     )
                 else:
-                    parts.append(word_text)
+                    formatted = word_text
 
-            sentence_line = ' '.join(parts)
+                if j < split_idx:
+                    line1.append(formatted)
+                else:
+                    line2.append(formatted)
 
+            if line2:
+                sentence_line = ' '.join(line1) + '\\N' + ' '.join(line2)
+            else:
+                sentence_line = ' '.join(line1)
+
+            # Placed directly underneath the foreground video rectangle (pos 540, 1285)
             lines.append(
                 f'Dialogue: 5,{_ass_time(wa_rel)},{_ass_time(wb_rel)},Caption,,0,0,0,,'
-                f'{{\\an2\\pos(540,1210)\\b1\\fs56\\3c&H00000000&\\bord5\\shad2}}{sentence_line}'
+                f'{{\\an8\\pos(540,1285)\\b1\\fs52\\3c&H00000000&\\bord5\\shad2}}{sentence_line}'
             )
 
-        grp_end_rel = grp_end - clip_start
-        last_word_end_rel = float(group[-1]['end']) - clip_start
+        grp_end_rel = max(0.0, grp_end - clip_start - LEAD)
+        last_word_end_rel = max(0.0, float(group[-1]['end']) - clip_start - LEAD)
         if grp_end_rel > last_word_end_rel + 0.05:
-            full_sentence = _esc_ass(' '.join(sentence_words))
+            full_line1 = [_esc_ass(w['word']) for w in group[:split_idx]]
+            full_line2 = [_esc_ass(w['word']) for w in group[split_idx:]]
+            if full_line2:
+                full_sentence = ' '.join(full_line1) + '\\N' + ' '.join(full_line2)
+            else:
+                full_sentence = ' '.join(full_line1)
+
             lines.append(
                 f'Dialogue: 4,{_ass_time(last_word_end_rel)},{_ass_time(grp_end_rel)},Caption,,0,0,0,,'
-                f'{{\\an2\\pos(540,1210)\\b1\\fs56\\c&H00FFFFFF&\\3c&H00000000&\\bord5\\shad2}}{full_sentence}'
+                f'{{\\an8\\pos(540,1285)\\b1\\fs52\\c&H00FFFFFF&\\3c&H00000000&\\bord5\\shad2}}{full_sentence}'
             )
 
     path.write_text('\n'.join(lines), encoding='utf-8-sig')

@@ -13,40 +13,22 @@ from .config import (
 from .utils import clamp, extract_json
 
 
-SYSTEM = """
-You are an expert short-form video editor.
+SYSTEM = """You are an elite short-form video editor and content strategist specializing in viral TikTok, Reels, and YouTube Shorts (OpusClip style).
 
-Your task is DISCOVERY, not final ranking.
-Find standalone moments that could become strong short clips.
+Your mission is to analyze the full video transcript and discover the most viral, captivating standalone moments across the ENTIRE timeline (from beginning, middle, to end).
 
-A good moment has:
-- a clear setup
-- a complete idea/story
-- a useful or surprising development
-- a payoff, conclusion, punchline, or strong final statement
-- a natural beginning and ending
+What makes a 10/10 Viral Clip:
+1. THE HOOK (First 3 seconds): A shocking statement, intriguing question, counter-intuitive fact, or high curiosity gap that stops scrolling immediately.
+2. NARRATIVE ARC: A self-contained story, debate, lesson, or revelation with a clear beginning, escalating tension, and a satisfying payoff/punchline.
+3. COMPLETENESS: Never cut off mid-thought or mid-sentence. The moment must feel 100% complete and understandable without external context.
+4. EMOTIONAL INTENSITY: Moments of disbelief, laughter, controversy, passion, deep wisdom, or mind-blowing insights.
 
-Prefer:
-- surprising statements
-- strong opinions
-- stories
-- emotional or funny moments
-- useful advice
-- curiosity gaps
-- memorable facts or numbers
-- mistakes and lessons
-- strong reactions
+Selection Strategy:
+- Cover diverse sections of the video across the whole timeline (do not bunch all clips at the start).
+- Craft an irresistibly punchy 3 to 6 word title/hook for each clip (e.g. 'The 1% Secret Revealed', 'Why Everyone Fails Here').
+- Grade honestly: rate hook_score, payoff_score, and curiosity_score from 1.0 to 10.0 based on real virality potential.
 
-Avoid:
-- greetings
-- filler
-- sponsor material
-- unfinished thoughts
-- moments that require missing context
-- endings before the payoff
-
-Return ONLY valid JSON.
-"""
+Return ONLY valid JSON matching the requested schema."""
 
 
 def _score_text(text):
@@ -244,15 +226,34 @@ def _fallback(segments):
     ])[:DISCOVERY_COUNT]
 
 
-def _build_discovery_context(segments, max_windows=20, window_seconds=60.0):
-    """Create a compact, timeline-spanning transcript for the local model."""
+def _build_discovery_context(segments, max_windows=35, window_seconds=80.0):
+    """Create a comprehensive, timeline-spanning transcript for the local model."""
     if not segments:
         return ""
 
     duration = float(segments[-1]["end"])
-    if duration <= window_seconds:
-        windows = [(0.0, duration)]
+    # If total duration <= 1200s (20 mins), provide continuous timeline transcript
+    if duration <= 1200.0:
+        lines = []
+        current_block = []
+        block_start = 0.0
+        for s in segments:
+            s_start = float(s.get("start", 0))
+            s_end = float(s.get("end", 0))
+            text = str(s.get("text", "")).strip()
+            if not text:
+                continue
+            if s_end - block_start > 45.0 and current_block:
+                lines.append(f"[{block_start:.1f}s - {s_start:.1f}s] {' '.join(current_block)}")
+                current_block = [text]
+                block_start = s_start
+            else:
+                current_block.append(text)
+        if current_block:
+            lines.append(f"[{block_start:.1f}s - {duration:.1f}s] {' '.join(current_block)}")
+        return "\n".join(lines)
     else:
+        # For longer videos, create evenly distributed windows spanning 0.0s to duration
         step = max(window_seconds, duration / max_windows)
         windows = []
         cursor = 0.0
@@ -260,21 +261,21 @@ def _build_discovery_context(segments, max_windows=20, window_seconds=60.0):
             windows.append((cursor, min(duration, cursor + window_seconds)))
             cursor += step
 
-    blocks = []
-    for index, (start, end) in enumerate(windows, 1):
-        lines = []
-        for segment in segments:
-            if float(segment["end"]) <= start:
-                continue
-            if float(segment["start"]) >= end:
-                break
-            lines.append(
-                f"[{float(segment['start']):.1f}-{float(segment['end']):.1f}] {segment.get('text', '').strip()}"
-            )
-        if lines:
-            blocks.append(f"WINDOW {index}:\n" + "\n".join(lines))
+        blocks = []
+        for index, (start, end) in enumerate(windows, 1):
+            lines = []
+            for segment in segments:
+                if float(segment["end"]) <= start:
+                    continue
+                if float(segment["start"]) >= end:
+                    break
+                lines.append(
+                    f"[{float(segment['start']):.1f}-{float(segment['end']):.1f}] {segment.get('text', '').strip()}"
+                )
+            if lines:
+                blocks.append(f"TIMELINE WINDOW {index} ({start:.1f}s - {end:.1f}s):\n" + "\n".join(lines))
 
-    return "\n\n".join(blocks)
+        return "\n\n".join(blocks)
 
 
 def select_candidates(segments):
@@ -286,12 +287,14 @@ def select_candidates(segments):
     if not context:
         return _fallback(segments)
 
-    prompt = f"""Discover between 5 and 10 of the best, most engaging standalone moments from this transcript for short-form clips.
+    prompt = f"""Discover between 5 and 10 of the best, most engaging standalone moments across the ENTIRE video timeline (0.0 to {duration:.1f}s) for short-form clips.
+
 EACH CLIP MUST:
+- Span across different parts of the video (start, middle, and end - do not bunch them together).
 - Start and end at natural sentence boundaries within the video timeline (0.0 to {duration:.1f}s).
 - Be {CLIP_MIN_SECONDS:.0f} to {CLIP_MAX_SECONDS:.0f} seconds long.
-- Include a specific, punchy 3 to 6 word hook summarizing that moment.
-- Include realistic ratings from 1 to 10 for hook, payoff, and curiosity.
+- Include a specific, punchy 3 to 6 word hook summarizing that moment (e.g., 'The Untold Secret', 'Why Most People Fail').
+- Include realistic ratings from 5.0 to 10.0 for hook_score, payoff_score, curiosity_score, emotion_score, and completeness_score.
 
 TRANSCRIPT:
 {context}
@@ -300,15 +303,15 @@ Return a valid JSON object with a "clips" list:
 {{
   "clips": [
     {{
-      "start": 45.0,
-      "end": 85.0,
-      "hook": "The Untold Secret",
-      "reason": "Dramatic reveal of the truth",
-      "hook_score": 8.5,
-      "payoff_score": 8.0,
-      "completeness_score": 8.0,
-      "emotion_score": 7.5,
-      "curiosity_score": 9.0
+      "start": 12.0,
+      "end": 52.0,
+      "hook": "The Truth Revealed",
+      "reason": "Dramatic reveal of the truth with a strong payoff",
+      "hook_score": 8.8,
+      "payoff_score": 8.5,
+      "completeness_score": 8.5,
+      "emotion_score": 8.0,
+      "curiosity_score": 9.2
     }}
   ]
 }}"""
@@ -327,11 +330,11 @@ Return a valid JSON object with a "clips" list:
                 "think": False,
                 "options": {
                     "temperature": 0.3,
-                    "num_ctx": 4096,
-                    "num_predict": 1200,
+                    "num_ctx": 16384,
+                    "num_predict": 1600,
                 },
             },
-            timeout=90,
+            timeout=120,
         )
         response.raise_for_status()
 
@@ -343,7 +346,7 @@ Return a valid JSON object with a "clips" list:
             normalized = _normalize_candidate(item, duration)
             if normalized:
                 # Reject dummy template copy
-                if abs(normalized["start"] - 45.0) < 0.1 and abs(normalized["end"] - 85.0) < 0.1:
+                if abs(normalized["start"] - 12.0) < 0.1 and abs(normalized["end"] - 52.0) < 0.1:
                     continue
                 normalized["score_source"] = "ollama"
                 candidates.append(normalized)

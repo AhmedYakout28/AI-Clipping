@@ -42,16 +42,19 @@ def test_ass_positioning():
 
         content = ass_path.read_text(encoding="utf-8-sig")
 
-        # Verify Hook positioning: top-center at pos(540, 510), bold, yellow
-        assert "\\pos(540,510)" in content
-        assert "\\c&H0000D4FF&" in content  # ASS yellow
+        # Verify Hook positioning: top-center at pos(540, 500), bold, fs68, Electric Neon Green, shock emoji
+        assert "\\pos(540,500)" in content
+        assert "\\c&H0066FF00&" in content  # ASS Electric Neon Viral Green
+        assert "\\fs68" in content
         assert "\\b1" in content
-        assert "THE SECRET EXPOSED" in content
+        assert "THE SECRET EXPOSED 😱!" in content
 
-        # Verify Caption positioning: bottom-center at pos(540, 1210), lower third of foreground video
-        assert "\\pos(540,1210)" in content
+        # Verify Caption positioning: directly UNDERNEATH foreground video at pos(540, 1285)
+        assert "\\pos(540,1285)" in content
+        assert "\\fs52" in content
         assert "\\c&H00FFD700&" in content  # ASS cyan for active word
         assert "\\c&H00FFFFFF&" in content  # ASS white for inactive words
+        assert "\\N" in content              # Auto-wrap for >=4 words ensures video boundary fit
 
 
 def test_foreground_speaker_auto_zoom():
@@ -147,6 +150,47 @@ def test_score_based_shortlisting():
     assert all(c["text_score"] >= config.SCORE_THRESHOLD for c in shortlist)
 
 
+def test_phase7_styling_and_zero_seek_sync():
+    """Verify Phase 7 hook green color, shock emoji, caption placement below video, auto-wrap, and lead time."""
+    with tempfile.TemporaryDirectory() as td:
+        ass_path = Path(td) / "phase7.ass"
+        # 5-word sentence to test wrapping and lead time
+        segments = [{
+            "start": 1.0,
+            "end": 4.0,
+            "text": "Never make this huge mistake",
+            "words": [
+                {"start": 1.0, "end": 1.5, "word": "Never"},
+                {"start": 1.5, "end": 2.0, "word": "make"},
+                {"start": 2.0, "end": 2.5, "word": "this"},
+                {"start": 2.5, "end": 3.0, "word": "huge"},
+                {"start": 3.0, "end": 3.8, "word": "mistake"},
+            ]
+        }]
+        settings = {"width": 1080, "height": 1920}
+        _make_ass(segments, 0.0, 4.0, ass_path, settings, hook_text="INSANE REVELATION")
+
+        content = ass_path.read_text(encoding="utf-8-sig")
+
+        # 1. Hook styling: Electric Neon Green (#00FF66 -> &H0066FF00&), fs68, shock emoji
+        assert "\\c&H0066FF00&" in content
+        assert "\\fs68" in content
+        assert "\\pos(540,500)" in content
+        assert "INSANE REVELATION 😱!" in content
+
+        # 2. Caption positioning: directly below foreground video at pos(540, 1285)
+        assert "\\pos(540,1285)" in content
+        assert "\\fs52" in content
+
+        # 3. Wrapping: 5 words wrapped into 2 lines with \\N
+        assert "\\N" in content
+        assert "make this\\N" in content or "make\\N" in content
+        assert "huge mistake" in content
+
+        # 4. Zero-lag lead time (0.15s): word at 1.0s should start at 0.85s (0:00:00.85)
+        assert "0:00:00.85" in content
+
+
 if __name__ == "__main__":
     test_hook_cleaning()
     test_ass_positioning()
@@ -155,4 +199,5 @@ if __name__ == "__main__":
     test_downloader_android_client()
     test_extract_json_resilience()
     test_score_based_shortlisting()
+    test_phase7_styling_and_zero_seek_sync()
     print("ALL SPECIFIC FIXES TESTS PASSED SUCCESSFULLY!")
