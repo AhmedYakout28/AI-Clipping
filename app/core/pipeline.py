@@ -1,4 +1,5 @@
 import json
+import sys
 import traceback
 import uuid
 from pathlib import Path
@@ -145,8 +146,18 @@ class Pipeline:
 
     def _progress(self, callback, message):
         if callback:
-            callback(message)
-        print(message)
+            try:
+                callback(str(message))
+            except Exception:
+                pass
+        try:
+            print(message)
+        except Exception:
+            try:
+                enc = getattr(sys.stdout, "encoding", None) or "utf-8"
+                print(str(message).encode(enc, errors="replace").decode(enc, errors="replace"))
+            except Exception:
+                pass
 
     def run(self, url, progress_callback=None, settings=None):
         try:
@@ -249,13 +260,13 @@ class Pipeline:
                     analyzed.append(enriched)
                     self._progress(
                         progress_callback,
-                        f"  ✓ Candidate {index} final score: {enriched['combined_score']:.1f}/10 (Visual: {enriched['visual_score']:.1f}/10)",
+                        f"  [OK] Candidate {index} final score: {enriched['combined_score']:.1f}/10 (Visual: {enriched['visual_score']:.1f}/10)",
                     )
 
                 except Exception as exc:
                     self._progress(
                         progress_callback,
-                        f"  ⚠ Candidate {index} visual note: {exc} (falling back to text score {cand_score:.1f}/10)",
+                        f"  [NOTE] Candidate {index} visual note: {exc} (falling back to text score {cand_score:.1f}/10)",
                     )
                     enriched = dict(candidate)
                     enriched["visual"] = None
