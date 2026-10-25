@@ -424,6 +424,16 @@ def test_caption_templates_and_hook_alternatives():
     assert all(2 <= len(h.split()) <= 6 for h in alts)
 
 
+def test_audio_normalization_settings():
+    from app.core.settings import resolve_settings
+    res = resolve_settings({"normalize_audio": True, "target_loudness": -14.0})
+    assert res["normalize_audio"] is True
+    assert res["target_loudness"] == -14.0
+
+    res_off = resolve_settings({"normalize_audio": False})
+    assert res_off["normalize_audio"] is False
+
+
 if __name__ == "__main__":
     test_hook_cleaning()
     test_ass_positioning()
@@ -444,4 +454,5 @@ if __name__ == "__main__":
     test_smart_punch_in_zoom()
     test_silence_cut_timeline()
     test_caption_templates_and_hook_alternatives()
+    test_audio_normalization_settings()
     print("ALL SPECIFIC FIXES TESTS PASSED SUCCESSFULLY!")

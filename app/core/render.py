@@ -338,7 +338,8 @@ def _build_filter_complex(W, H, ass_path, edit_plan, settings, duration, timelin
     if has_cut:
         sel_expr = timeline.select_expression()
         parts.append(f"[0:v]select='{sel_expr}',setpts=N/FRAME_RATE/TB[cut_v]")
-        parts.append(f"[0:a]aselect='{sel_expr}',asetpts=N/SR/TB[a]")
+        loud_filter = f",loudnorm=I={float(settings.get('target_loudness', -16.0)):.1f}:TP=-1.5:LRA=11" if settings.get('normalize_audio', True) else ""
+        parts.append(f"[0:a]aselect='{sel_expr}',asetpts=N/SR/TB{loud_filter}[a]")
         in_v = '[cut_v]'
 
     parts.append(f'{in_v}{bg_filter}[bg]')
@@ -530,11 +531,15 @@ def render_clip(
                 '-map', '[a]',
             ])
         else:
+            af_filters = ['aresample=async=1000']
+            if settings.get('normalize_audio', True):
+                tl = float(settings.get('target_loudness', -16.0))
+                af_filters.append(f'loudnorm=I={tl:.1f}:TP=-1.5:LRA=11')
             cmd.extend([
                 '-filter_complex', filter_complex,
                 '-map', '[v]',
                 '-map', '0:a?',
-                '-af', 'aresample=async=1000',
+                '-af', ','.join(af_filters),
             ])
 
         cmd.extend([

@@ -40,6 +40,8 @@ class RenderSettings(BaseModel):
     transition: bool = True
     cut_silence: bool = False
     min_silence_duration: float = Field(default=0.6, ge=0.2, le=3.0)
+    normalize_audio: bool = True
+    target_loudness: float = Field(default=-16.0, ge=-30.0, le=-5.0)
     caption_template: Literal['opus_cyan', 'karaoke_gold', 'neon_green', 'clean_minimal', 'fire_red'] = 'opus_cyan'
 
 
