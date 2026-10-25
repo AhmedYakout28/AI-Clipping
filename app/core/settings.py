@@ -38,6 +38,8 @@ class RenderSettings(BaseModel):
     sfx: bool = False
     music: bool = False
     transition: bool = True
+    cut_silence: bool = False
+    min_silence_duration: float = Field(default=0.6, ge=0.2, le=3.0)
 
 
 def resolve_settings(overrides: dict | None = None) -> dict:

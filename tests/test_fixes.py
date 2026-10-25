@@ -366,6 +366,40 @@ def test_smart_punch_in_zoom():
     assert "overlay=0:0:enable=" in filter_complex
 
 
+def test_silence_cut_timeline():
+    from app.core.timeline import build_silence_cut_timeline, Timeline
+    segments = [
+        {
+            "start": 1.0, "end": 2.0, "text": "Hello world",
+            "words": [
+                {"start": 1.0, "end": 1.5, "word": "Hello"},
+                {"start": 1.5, "end": 2.0, "word": "world"},
+            ]
+        },
+        # 3.5 seconds pause
+        {
+            "start": 5.5, "end": 7.0, "text": "We are back",
+            "words": [
+                {"start": 5.5, "end": 6.0, "word": "We"},
+                {"start": 6.0, "end": 6.5, "word": "are"},
+                {"start": 6.5, "end": 7.0, "word": "back"},
+            ]
+        }
+    ]
+    tl = build_silence_cut_timeline(segments, clip_start=0.0, clip_end=8.0, min_silence=0.5)
+    assert not tl.is_identity
+    assert len(tl.spans) == 2
+    assert tl.edited_duration < 5.0
+    # Remapped words
+    remapped = tl.remap_segments(segments)
+    assert len(remapped) == 2
+    assert remapped[0]["start"] >= 0.0
+    assert remapped[1]["start"] < remapped[0]["end"] + 1.0  # gap shortened!
+    # Select expression generated
+    expr = tl.select_expression()
+    assert "between(t," in expr
+
+
 if __name__ == "__main__":
     test_hook_cleaning()
     test_ass_positioning()
@@ -384,4 +418,5 @@ if __name__ == "__main__":
     test_edit_plan_instant_generation()
     test_video_content_classifier()
     test_smart_punch_in_zoom()
+    test_silence_cut_timeline()
     print("ALL SPECIFIC FIXES TESTS PASSED SUCCESSFULLY!")

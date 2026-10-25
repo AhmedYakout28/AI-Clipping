@@ -292,7 +292,7 @@ def _make_ass(segments, clip_start, clip_end, path: Path, settings, hook_text: s
 # FFmpeg filter complex builder
 # ---------------------------------------------------------------------------
 
-def _build_filter_complex(W, H, ass_path, edit_plan, settings, duration):
+def _build_filter_complex(W, H, ass_path, edit_plan, settings, duration, timeline=None):
     """
     Build the FFmpeg -filter_complex string.
 
@@ -332,7 +332,16 @@ def _build_filter_complex(W, H, ass_path, edit_plan, settings, duration):
     ]
     fg_base_filter = ','.join(fg_base_crops)
 
-    parts = [f'[0:v]{bg_filter}[bg]']
+    parts = []
+    has_cut = timeline is not None and not timeline.is_identity
+    in_v = '[0:v]'
+    if has_cut:
+        sel_expr = timeline.select_expression()
+        parts.append(f"[0:v]select='{sel_expr}',setpts=N/FRAME_RATE/TB[cut_v]")
+        parts.append(f"[0:a]aselect='{sel_expr}',asetpts=N/SR/TB[a]")
+        in_v = '[cut_v]'
+
+    parts.append(f'{in_v}{bg_filter}[bg]')
 
     if settings.get('zoom', True) and valid_zes:
         first_ze = valid_zes[0]
@@ -348,16 +357,16 @@ def _build_filter_complex(W, H, ass_path, edit_plan, settings, duration):
 
         is_full_clip = len(valid_zes) == 1 and valid_zes[0]['time'] <= 0.2 and valid_zes[0]['end'] >= duration - 0.5
         if is_full_clip:
-            parts.append(f'[0:v]{fg_zoom_filter}[fg]')
+            parts.append(f'{in_v}{fg_zoom_filter}[fg]')
             parts.append(f'[bg][fg]overlay=0:0[base]')
         else:
             enable_conditions = '+'.join(f"between(t,{ze['time']:.2f},{ze['end']:.2f})" for ze in valid_zes)
-            parts.append(f'[0:v]{fg_base_filter}[fg_base]')
-            parts.append(f'[0:v]{fg_zoom_filter}[fg_zoom]')
+            parts.append(f'{in_v}{fg_base_filter}[fg_base]')
+            parts.append(f'{in_v}{fg_zoom_filter}[fg_zoom]')
             parts.append(f'[fg_base][fg_zoom]overlay=0:0:enable=\'{enable_conditions}\':eof_action=pass[fg]')
             parts.append(f'[bg][fg]overlay=0:0[base]')
     else:
-        parts.append(f'[0:v]{fg_base_filter}[fg]')
+        parts.append(f'{in_v}{fg_base_filter}[fg]')
         parts.append(f'[bg][fg]overlay=0:0[base]')
 
     last = '[base]'
@@ -413,9 +422,22 @@ def render_clip(
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
+    from .timeline import Timeline, build_silence_cut_timeline
+
     abs_start = float(clip.get('start', 0))
     abs_end = float(clip.get('end', 0))
     duration = max(0.2, abs_end - abs_start)
+
+    if settings.get('cut_silence', False):
+        timeline = build_silence_cut_timeline(
+            segments, abs_start, abs_end,
+            min_silence=float(settings.get('min_silence_duration', 0.6))
+        )
+    else:
+        timeline = Timeline.identity(abs_start, abs_end)
+
+    if not timeline.is_identity:
+        duration = timeline.edited_duration
 
     # Subtitles are always relative (0 → duration)
     rel_start = 0.0
@@ -454,12 +476,16 @@ def render_clip(
             local_segs.append(x)
 
         source_size = _probe_source_dimensions(source)
+        if not timeline.is_identity:
+            local_segs = timeline.remap_segments(local_segs)
+            rel_end = duration
+
         _make_ass(local_segs, rel_start, rel_end, ass, settings, hook_text, edit_plan, source_size)
 
         W = int(settings.get('width', 1080))
         H = int(settings.get('height', 1920))
 
-        filter_complex = _build_filter_complex(W, H, ass, edit_plan, settings, duration)
+        filter_complex = _build_filter_complex(W, H, ass, edit_plan, settings, duration, timeline=timeline)
 
         # Encoding quality
         quality = str(settings.get('quality', 'high')).lower()
@@ -497,12 +523,19 @@ def render_clip(
 
         cmd.extend(['-t', f'{duration:.3f}'])
 
-        cmd.extend([
-            '-filter_complex', filter_complex,
-            '-map', '[v]',
-            '-map', '0:a?',
-            '-af', 'aresample=async=1000',
-        ])
+        if not timeline.is_identity:
+            cmd.extend([
+                '-filter_complex', filter_complex,
+                '-map', '[v]',
+                '-map', '[a]',
+            ])
+        else:
+            cmd.extend([
+                '-filter_complex', filter_complex,
+                '-map', '[v]',
+                '-map', '0:a?',
+                '-af', 'aresample=async=1000',
+            ])
 
         cmd.extend([
             '-c:v', 'libx264',

@@ -31,5 +31,5 @@ DEFAULT_SETTINGS={
     'hook_color':'#FFD400','hook_emoji':False,'caption_position':'under_video',
     'blur':True,'blur_strength':20,'brightness':0.0,'contrast':1.0,'saturation':1.0,
     'zoom':True,'zoom_max':1.12,'emoji':False,'replay':False,'freeze':False,
-    'sfx':False,'music':False,'transition':True,
+    'sfx':False,'music':False,'transition':True,'cut_silence':False,'min_silence_duration':0.6,
 }
