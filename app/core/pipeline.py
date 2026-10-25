@@ -28,6 +28,7 @@ from .render import render_clip
 from .settings import resolve_settings
 from .timeline import Timeline
 from .classifier import classify_content
+from .hook import generate_alternative_hooks
 
 
 def _safe_float(value, default=0.0):
@@ -431,6 +432,7 @@ class Pipeline:
                     "end": original_end,
                     "duration": round(duration_local, 2),
                     "hook": hook,
+                    "hook_alternatives": generate_alternative_hooks(candidate.get("text", "") or hook, candidate, visual),
                     "reason": candidate.get("reason", ""),
                     "score": cand_final_score,
                     "score_display": f"{cand_final_score:.1f}/10",
@@ -657,6 +659,7 @@ class Pipeline:
                     "end": original_end,
                     "duration": round(duration_local, 2),
                     "hook": hook,
+                    "hook_alternatives": generate_alternative_hooks(candidate.get("text", "") or hook, candidate, visual),
                     "reason": candidate.get("reason", ""),
                     "score": cand_final_score,
                     "score_display": f"{cand_final_score:.1f}/10",

@@ -400,6 +400,30 @@ def test_silence_cut_timeline():
     assert "between(t," in expr
 
 
+def test_caption_templates_and_hook_alternatives():
+    from app.core.settings import resolve_settings
+    from app.core.hook import generate_alternative_hooks
+
+    # 1. Caption Templates
+    res_gold = resolve_settings({"caption_template": "karaoke_gold"})
+    assert res_gold["highlight_color"] == "#FFD400"
+
+    res_green = resolve_settings({"caption_template": "neon_green"})
+    assert res_green["highlight_color"] == "#00FF66"
+
+    res_red = resolve_settings({"caption_template": "fire_red"})
+    assert res_red["highlight_color"] == "#FF3344"
+
+    res_minimal = resolve_settings({"caption_template": "clean_minimal"})
+    assert res_minimal["highlight_color"] == "#FFFFFF"
+
+    # 2. Hook Alternatives
+    alts = generate_alternative_hooks("This is a crazy video about secrets", {"hook": "The Secret Formula"})
+    assert len(alts) == 3
+    assert "The Secret Formula" in alts
+    assert all(2 <= len(h.split()) <= 6 for h in alts)
+
+
 if __name__ == "__main__":
     test_hook_cleaning()
     test_ass_positioning()
@@ -419,4 +443,5 @@ if __name__ == "__main__":
     test_video_content_classifier()
     test_smart_punch_in_zoom()
     test_silence_cut_timeline()
+    test_caption_templates_and_hook_alternatives()
     print("ALL SPECIFIC FIXES TESTS PASSED SUCCESSFULLY!")

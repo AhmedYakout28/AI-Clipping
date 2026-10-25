@@ -84,3 +84,33 @@ def choose_hook(hooks: list[str], transcript: str, candidate: dict[str, Any]) ->
     ))
     return ranked[0]
 
+
+
+def generate_alternative_hooks(transcript: str, candidate: dict[str, Any], visual: dict[str, Any] | None = None) -> list[str]:
+    """Return at least 3 distinct, punchy viral hooks for candidate review and selection."""
+    hooks = generate_hooks(transcript, candidate, visual)
+    unique_hooks = []
+    for h in hooks:
+        ch = _clean(h)
+        if ch and ch not in unique_hooks and 2 <= len(ch.split()) <= 6:
+            unique_hooks.append(ch)
+
+    existing = candidate.get('hook') or candidate.get('hook_text') or candidate.get('title') or ''
+    ce = _clean(existing)
+    if ce and ce not in unique_hooks and 2 <= len(ce.split()) <= 6:
+        unique_hooks.insert(0, ce)
+
+    fallbacks = [
+        "The Untold Story",
+        "The Secret Exposed",
+        "The Shocking Truth",
+        "What Really Happened",
+        "This Changes Everything",
+    ]
+    for fb in fallbacks:
+        if len(unique_hooks) >= 3:
+            break
+        if fb not in unique_hooks:
+            unique_hooks.append(fb)
+
+    return unique_hooks[:3]

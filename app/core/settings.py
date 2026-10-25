@@ -40,10 +40,24 @@ class RenderSettings(BaseModel):
     transition: bool = True
     cut_silence: bool = False
     min_silence_duration: float = Field(default=0.6, ge=0.2, le=3.0)
+    caption_template: Literal['opus_cyan', 'karaoke_gold', 'neon_green', 'clean_minimal', 'fire_red'] = 'opus_cyan'
 
 
 def resolve_settings(overrides: dict | None = None) -> dict:
     """Merge user values with defaults and return only schema-approved settings."""
     values = dict(config.DEFAULT_SETTINGS)
     values.update(overrides or {})
-    return RenderSettings.model_validate(values).model_dump()
+    resolved = RenderSettings.model_validate(values).model_dump()
+    tmpl = resolved.get('caption_template', 'opus_cyan')
+    if tmpl == 'karaoke_gold':
+        resolved['highlight_color'] = '#FFD400'
+    elif tmpl == 'neon_green':
+        resolved['highlight_color'] = '#00FF66'
+    elif tmpl == 'fire_red':
+        resolved['highlight_color'] = '#FF3344'
+    elif tmpl == 'clean_minimal':
+        resolved['highlight_color'] = '#FFFFFF'
+        resolved['font_size'] = min(resolved.get('font_size', 52), 48)
+    elif tmpl == 'opus_cyan':
+        resolved['highlight_color'] = '#00D7FF'
+    return resolved
