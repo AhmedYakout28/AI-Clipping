@@ -352,6 +352,20 @@ def test_video_content_classifier():
     assert res_scenic["recommended_layout"] == "blur_letterbox"
 
 
+def test_smart_punch_in_zoom():
+    settings = {"width": 1080, "height": 1920, "zoom": True, "speaker_x": 0.65}
+    # Dynamic punch-in zoom during seconds 2.0 to 4.5
+    edit_plan = {
+        "zoom_events": [{"time": 2.0, "duration": 2.5, "amount": 1.15, "focus_x": 0.65}],
+        "transition": {"enabled": False},
+    }
+    filter_complex = _build_filter_complex(1080, 1920, "test.ass", edit_plan, settings, 10.0)
+    assert "[fg_base]" in filter_complex
+    assert "[fg_zoom]" in filter_complex
+    assert "between(t,2.00,4.50)" in filter_complex
+    assert "overlay=0:0:enable=" in filter_complex
+
+
 if __name__ == "__main__":
     test_hook_cleaning()
     test_ass_positioning()
@@ -369,4 +383,5 @@ if __name__ == "__main__":
     test_query_based_discovery()
     test_edit_plan_instant_generation()
     test_video_content_classifier()
+    test_smart_punch_in_zoom()
     print("ALL SPECIFIC FIXES TESTS PASSED SUCCESSFULLY!")

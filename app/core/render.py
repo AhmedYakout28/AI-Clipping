@@ -314,29 +314,51 @@ def _build_filter_complex(W, H, ass_path, edit_plan, settings, duration):
         f'eq=brightness=-0.15:saturation=0.7'          # dim + desaturate so fg pops
     )
 
-    # Foreground: auto-zoom focused on speaker_x
+    # Foreground: Smart Zoom v2 (Punch-in Zoom on speaker_x)
     zoom_events = (edit_plan or {}).get('zoom_events') or []
-    ze = zoom_events[0] if (zoom_events and isinstance(zoom_events[0], dict)) else {}
-    zamount = min(1.25, max(1.0, float(ze.get('amount', 1.12))))
+    valid_zes = []
+    for ze in (zoom_events if isinstance(zoom_events, list) else []):
+        if isinstance(ze, dict) and float(ze.get('amount', 1.12)) > 1.02:
+            zt = max(0.0, float(ze.get('time', 0.0)))
+            zd = max(0.2, float(ze.get('duration', 1.5)))
+            za = min(1.25, max(1.04, float(ze.get('amount', 1.12))))
+            zx = float(ze.get('focus_x', settings.get('speaker_x', 0.5)))
+            zx = max(0.1, min(0.9, zx))
+            valid_zes.append({'time': zt, 'end': min(duration, zt + zd), 'amount': za, 'focus_x': zx})
 
-    # Speaker position (0.0=left, 0.5=center, 0.8=right)
-    focus_x = float(ze.get('focus_x', settings.get('speaker_x', 0.5)))
-    focus_x = max(0.1, min(0.9, focus_x))
+    fg_base_crops = [
+        f'scale={W}:{H}:force_original_aspect_ratio=decrease',
+        f'pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black@0',
+    ]
+    fg_base_filter = ','.join(fg_base_crops)
 
-    fg_crops = []
-    if settings.get('zoom', True) and zamount > 1.02:
-        # Crop foreground centered on speaker_x before scaling
-        fg_crops.append(f"crop=w='iw/{zamount:.3f}':h='ih/{zamount:.3f}':x='(iw-ow)*{focus_x:.3f}':y='(ih-oh)*0.25'")
+    parts = [f'[0:v]{bg_filter}[bg]']
 
-    fg_crops.append(f'scale={W}:{H}:force_original_aspect_ratio=decrease')
-    fg_crops.append(f'pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black@0')
-    fg_filter = ','.join(fg_crops)
+    if settings.get('zoom', True) and valid_zes:
+        first_ze = valid_zes[0]
+        za = first_ze['amount']
+        zx = first_ze['focus_x']
 
-    parts = []
-    parts.append(f'[0:v]{bg_filter}[bg]')
-    parts.append(f'[0:v]{fg_filter}[fg]')
-    # fg is on top of bg — overlay position 0:0 is correct because fg pad fills entire W×H
-    parts.append(f'[bg][fg]overlay=0:0[base]')
+        fg_zoom_crops = [
+            f"crop=w='iw/{za:.3f}':h='ih/{za:.3f}':x='(iw-ow)*{zx:.3f}':y='(ih-oh)*0.25'",
+            f'scale={W}:{H}:force_original_aspect_ratio=decrease',
+            f'pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black@0',
+        ]
+        fg_zoom_filter = ','.join(fg_zoom_crops)
+
+        is_full_clip = len(valid_zes) == 1 and valid_zes[0]['time'] <= 0.2 and valid_zes[0]['end'] >= duration - 0.5
+        if is_full_clip:
+            parts.append(f'[0:v]{fg_zoom_filter}[fg]')
+            parts.append(f'[bg][fg]overlay=0:0[base]')
+        else:
+            enable_conditions = '+'.join(f"between(t,{ze['time']:.2f},{ze['end']:.2f})" for ze in valid_zes)
+            parts.append(f'[0:v]{fg_base_filter}[fg_base]')
+            parts.append(f'[0:v]{fg_zoom_filter}[fg_zoom]')
+            parts.append(f'[fg_base][fg_zoom]overlay=0:0:enable=\'{enable_conditions}\':eof_action=pass[fg]')
+            parts.append(f'[bg][fg]overlay=0:0[base]')
+    else:
+        parts.append(f'[0:v]{fg_base_filter}[fg]')
+        parts.append(f'[bg][fg]overlay=0:0[base]')
 
     last = '[base]'
 
