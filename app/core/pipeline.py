@@ -14,6 +14,7 @@ from .config import (
     CLIP_MIN_SECONDS,
     CLIP_MAX_SECONDS,
     SCORE_THRESHOLD,
+    VISION_ENABLED,
 )
 from .downloader import inspect_source, download_audio, download_segment
 from .transcriber import transcribe, shift_segments, correct_boundaries
