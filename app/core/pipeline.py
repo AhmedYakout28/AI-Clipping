@@ -27,6 +27,7 @@ from .remote_vision import resolve_video_stream, extract_remote_frames, cleanup_
 from .render import render_clip
 from .settings import resolve_settings
 from .timeline import Timeline
+from .classifier import classify_content
 
 
 def _safe_float(value, default=0.0):
@@ -258,6 +259,10 @@ class Pipeline:
                     cleanup_frames(frames)
 
                     enriched = dict(candidate)
+                    cls_res = classify_content(candidate, visual, title=source.get("title") if isinstance(source, dict) else "")
+                    enriched["content_type"] = cls_res["content_type"]
+                    enriched["content_type_confidence"] = cls_res["content_type_confidence"]
+                    enriched["recommended_layout"] = cls_res["recommended_layout"]
                     enriched["visual"] = visual
                     enriched["visual_score"] = round(_visual_score(visual), 1)
                     enriched["combined_score"] = round(_combined_score(candidate, visual), 1)
@@ -561,6 +566,10 @@ class Pipeline:
                     self.work_dir / f"vision_{index:02d}",
                 )
                 enriched = dict(candidate)
+                cls_res = classify_content(candidate, visual, title=source.stem if hasattr(source, "stem") else "")
+                enriched["content_type"] = cls_res["content_type"]
+                enriched["content_type_confidence"] = cls_res["content_type_confidence"]
+                enriched["recommended_layout"] = cls_res["recommended_layout"]
                 enriched["visual"] = visual
                 enriched["visual_score"] = round(_visual_score(visual), 1)
                 enriched["combined_score"] = round(_combined_score(candidate, visual), 1)

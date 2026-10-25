@@ -310,6 +310,48 @@ def test_edit_plan_instant_generation():
     assert plan["hook"]["text"] == "Clean Preserved Hook"
 
 
+def test_video_content_classifier():
+    from app.core.classifier import classify_content
+
+    # 1. Talking Head (single speaker)
+    res_th = classify_content(
+        candidate={"text": "Today I want to share my personal advice on software engineering."},
+        visual={"speaker_count": 1, "speaker_x": 0.5},
+        title="My Day in the Life as a Developer",
+    )
+    assert res_th["content_type"] == "talking_head"
+    assert res_th["recommended_layout"] == "center"
+    assert res_th["content_type_confidence"] >= 0.7
+
+    # 2. Podcast (2 speakers / interview)
+    res_pod = classify_content(
+        candidate={"text": "So what do you think about AI? Well, I think it changes everything."},
+        visual={"speaker_count": 2, "content_type": "podcast"},
+        title="The Tech Show Episode 42 - Special Guest Interview",
+    )
+    assert res_pod["content_type"] == "podcast"
+    assert res_pod["recommended_layout"] == "split_screen"
+    assert res_pod["speaker_count"] == 2
+
+    # 3. Gaming or Screen recording
+    res_game = classify_content(
+        candidate={"text": "Watch this insane boss fight in Minecraft speedrun, let's go!"},
+        visual={"speaker_count": 1},
+        title="Minecraft Speedrun World Record Attempt #4",
+    )
+    assert res_game["content_type"] == "gaming_or_screen"
+    assert res_game["recommended_layout"] == "blur_letterbox"
+
+    # 4. B-roll / Scenic
+    res_scenic = classify_content(
+        candidate={"text": "Gentle waves crashing on the calm morning beach."},
+        visual={"content_type": "broll_scenic", "speaker_count": 0},
+        title="4K Relaxing Nature Scenery",
+    )
+    assert res_scenic["content_type"] == "broll_scenic"
+    assert res_scenic["recommended_layout"] == "blur_letterbox"
+
+
 if __name__ == "__main__":
     test_hook_cleaning()
     test_ass_positioning()
@@ -326,4 +368,5 @@ if __name__ == "__main__":
     test_render_target_count_limits()
     test_query_based_discovery()
     test_edit_plan_instant_generation()
+    test_video_content_classifier()
     print("ALL SPECIFIC FIXES TESTS PASSED SUCCESSFULLY!")

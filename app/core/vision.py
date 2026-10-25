@@ -52,6 +52,9 @@ def _default_result(note=""):
         "visual_hook": "",
         "layout": "center",
         "speaker_x": 0.5,
+        "speaker_count": 1,
+        "content_type": "talking_head",
+        "content_type_confidence": 0.60,
         "notes": note,
     }
 
@@ -78,7 +81,7 @@ def analyze_frames(frames, out_dir):
     ]
 
     prompt = """Analyze these candidate frames from a short-form video clip (OpusClip AI Director mode).
-Evaluate visual virality, speaker engagement, and facial/body framing.
+Evaluate visual virality, speaker engagement, content classification, and facial/body framing.
 
 EVALUATION CRITERIA:
 1. visual_score (1-10): Overall visual appeal, sharpness, camera angle, and professional lighting.
@@ -88,6 +91,9 @@ EVALUATION CRITERIA:
 5. speaker_x (0.0-1.0): Exact horizontal center of the main speaking person's head/face (0.1=far left, 0.5=dead center, 0.9=far right).
 6. visual_hook: A catchy 3-5 word phrase describing the visual highlight if applicable.
 7. layout: "center", "left", or "right" based on speaker position.
+8. content_type: "talking_head", "podcast", "gaming_or_screen", or "broll_scenic".
+9. speaker_count (int): Number of visible talking individuals (1, 2, 3+).
+10. content_type_confidence (0.1-1.0): Confidence score.
 
 Return ONLY a JSON object:
 {
@@ -97,7 +103,10 @@ Return ONLY a JSON object:
   "energy_score": 8.0,
   "speaker_x": 0.50,
   "visual_hook": "Shocking Reaction",
-  "layout": "center"
+  "layout": "center",
+  "content_type": "talking_head",
+  "speaker_count": 1,
+  "content_type_confidence": 0.90
 }"""
 
     try:
@@ -150,6 +159,21 @@ Return ONLY a JSON object:
 
         cleaned["visual_hook"] = str(result.get("visual_hook", "")).strip()
         cleaned["layout"] = result.get("layout", "center") if result.get("layout") in {"center", "left", "right"} else "center"
+        cleaned["content_type"] = (
+            result.get("content_type", "talking_head")
+            if result.get("content_type") in {"talking_head", "podcast", "gaming_or_screen", "broll_scenic"}
+            else "talking_head"
+        )
+        try:
+            sc = int(result.get("speaker_count", 1))
+            cleaned["speaker_count"] = max(0, min(10, sc))
+        except Exception:
+            cleaned["speaker_count"] = 1
+        try:
+            cc = float(result.get("content_type_confidence", 0.75))
+            cleaned["content_type_confidence"] = max(0.1, min(1.0, cc))
+        except Exception:
+            cleaned["content_type_confidence"] = 0.75
         return cleaned
 
     except Exception as exc:
