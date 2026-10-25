@@ -282,8 +282,23 @@ class Pipeline:
                 enriched["segment_path"] = ""
                 analyzed.append(enriched)
 
-        # Include remaining candidates from pre_deduped into candidate pool
-        seen_cand_keys = {(round(c["start"], 1), round(c["end"], 1)) for c in analyzed}
+        if not analyzed:
+            raise RuntimeError("No valid candidates after analysis.")
+
+        self._progress(progress_callback, "6/7 Ranking by quality score and removing duplicates...")
+        vision_deduped = _deduplicate(analyzed)
+
+        # Quality-driven clip target: minimum MIN_CLIPS (3), expanding up to MAX_CLIPS (5)
+        # ONLY if there are exceptional moments with high scores (>= 7.8)
+        high_tier = [c for c in vision_deduped if c.get("combined_score", 0) >= 7.8]
+        target_clip_count = max(MIN_CLIPS, min(len(high_tier), MAX_CLIPS))
+        target_clip_count = min(target_clip_count, len(vision_deduped))
+
+        final_candidates = vision_deduped[:target_clip_count]
+
+        # Backup candidates are kept strictly for backfill if a clip fails rendering
+        backup_candidates = [c for c in vision_deduped[target_clip_count:]]
+        seen_cand_keys = {(round(c["start"], 1), round(c["end"], 1)) for c in vision_deduped}
         for candidate in pre_deduped:
             key = (round(candidate["start"], 1), round(candidate["end"], 1))
             if key not in seen_cand_keys:
@@ -292,22 +307,8 @@ class Pipeline:
                 enriched["visual_score"] = 0.0
                 enriched["combined_score"] = round(candidate.get("text_score", 0.0), 1)
                 enriched["segment_path"] = ""
-                analyzed.append(enriched)
+                backup_candidates.append(enriched)
                 seen_cand_keys.add(key)
-
-        if not analyzed:
-            raise RuntimeError("No valid candidates after analysis.")
-
-        self._progress(progress_callback, "6/7 Ranking by quality score and removing duplicates...")
-        deduped = _deduplicate(analyzed)
-
-        # Quality-first selection: keep all clips above threshold, floor at MIN_CLIPS
-        above = [c for c in deduped if c.get("combined_score", 0) >= SCORE_THRESHOLD]
-        if len(above) < MIN_CLIPS:
-            above = deduped[:MIN_CLIPS]
-        target_clip_count = min(len(above), MAX_CLIPS)
-        final_candidates = above[:target_clip_count]
-        backup_candidates = [c for c in deduped if c not in final_candidates]
 
         final_scores_str = ", ".join(f"{c['combined_score']:.1f}/10" for c in final_candidates)
         self._progress(
@@ -555,8 +556,20 @@ class Pipeline:
                 enriched["segment_path"] = str(source)
                 analyzed.append(enriched)
 
-        # Include remaining candidates from pre_deduped into candidate pool
-        seen_cand_keys = {(round(c["start"], 1), round(c["end"], 1)) for c in analyzed}
+        if not analyzed:
+            raise RuntimeError("No valid candidates after analysis.")
+
+        self._progress(progress_callback, "4/5 Selecting final clips...")
+        vision_deduped = _deduplicate(analyzed)
+
+        high_tier = [c for c in vision_deduped if c.get("combined_score", 0) >= 7.8]
+        target_clip_count = max(MIN_CLIPS, min(len(high_tier), MAX_CLIPS))
+        target_clip_count = min(target_clip_count, len(vision_deduped))
+
+        final_candidates = vision_deduped[:target_clip_count]
+
+        backup_candidates = [c for c in vision_deduped[target_clip_count:]]
+        seen_cand_keys = {(round(c["start"], 1), round(c["end"], 1)) for c in vision_deduped}
         for candidate in pre_deduped:
             key = (round(candidate["start"], 1), round(candidate["end"], 1))
             if key not in seen_cand_keys:
@@ -565,20 +578,8 @@ class Pipeline:
                 enriched["visual_score"] = 0.0
                 enriched["combined_score"] = round(candidate.get("text_score", 0.0), 1)
                 enriched["segment_path"] = str(source)
-                analyzed.append(enriched)
+                backup_candidates.append(enriched)
                 seen_cand_keys.add(key)
-
-        if not analyzed:
-            raise RuntimeError("No valid candidates after analysis.")
-
-        self._progress(progress_callback, "4/5 Selecting final clips...")
-        deduped = _deduplicate(analyzed)
-        above = [c for c in deduped if c.get("combined_score", 0) >= SCORE_THRESHOLD]
-        if len(above) < MIN_CLIPS:
-            above = deduped[:MIN_CLIPS]
-        target_clip_count = min(len(above), MAX_CLIPS)
-        final_candidates = above[:target_clip_count]
-        backup_candidates = [c for c in deduped if c not in final_candidates]
 
         _write_json(self.work_dir / "final_candidates.json", final_candidates)
 

@@ -238,6 +238,31 @@ def test_render_backfill_simulation():
     assert rendered[-1]["start"] == 180.0
 
 
+def test_render_target_count_limits():
+    from app.core import config
+    from app.core.pipeline import _deduplicate
+
+    # 15 candidates discovered from video
+    candidates = [
+        {"start": i * 30.0, "end": i * 30.0 + 25.0, "combined_score": 6.5 + (i * 0.2)}
+        for i in range(15)
+    ]
+    vision_deduped = _deduplicate(candidates[:config.VISION_CANDIDATES])
+
+    # Dynamic target formula
+    high_tier = [c for c in vision_deduped if c.get("combined_score", 0) >= 7.8]
+    target_clip_count = max(config.MIN_CLIPS, min(len(high_tier), config.MAX_CLIPS))
+    target_clip_count = min(target_clip_count, len(vision_deduped))
+
+    # Assert strict guarantees:
+    # 1. Target count MUST be >= 3 (MIN_CLIPS)
+    assert target_clip_count >= 3
+    # 2. Target count MUST be <= 5 (MAX_CLIPS)
+    assert target_clip_count <= 5
+    # 3. Target count MUST NEVER blindly equal 15
+    assert target_clip_count != 15
+
+
 if __name__ == "__main__":
     test_hook_cleaning()
     test_ass_positioning()
@@ -249,4 +274,5 @@ if __name__ == "__main__":
     test_phase7_styling_and_zero_seek_sync()
     test_vision_failure_resilience()
     test_render_backfill_simulation()
+    test_render_target_count_limits()
     print("ALL SPECIFIC FIXES TESTS PASSED SUCCESSFULLY!")

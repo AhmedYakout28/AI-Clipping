@@ -73,52 +73,60 @@ def _clean_hook_title(title: str, text: str) -> str:
 
 def _score_text(text: str, duration: float = 30.0) -> float:
     """
-    Token-level heuristic scoring for viral potential.
-    Matches exact tokens to avoid Arabic/English substring false-positives.
+    Token-level heuristic scoring for viral potential with logarithmic calibration.
+    Spreads scores realistically across 4.5 to 9.2 instead of clamping everything to 9.5.
     """
     text = str(text or "").strip()
     if not text:
         return 5.0
 
     tokens = _extract_tokens(text)
-    pts = 0
+    if not tokens:
+        return 5.0
 
-    pts += sum(3 for w in VIRAL_KEYWORDS if w in tokens)
-    pts += sum(2 for w in HOOK_KEYWORDS if w in tokens)
-    pts += sum(2 for w in EMOTION_KEYWORDS if w in tokens)
-    pts += sum(2 for w in RESULT_KEYWORDS if w in tokens)
+    viral_hits = sum(1 for w in VIRAL_KEYWORDS if w in tokens) + sum(1 for w in ARABIC_VIRAL if w in tokens)
+    hook_hits = sum(1 for w in HOOK_KEYWORDS if w in tokens) + sum(1 for w in ARABIC_HOOK if w in tokens)
+    emotion_hits = sum(1 for w in EMOTION_KEYWORDS if w in tokens) + sum(1 for w in ARABIC_EMOTION if w in tokens)
+    result_hits = sum(1 for w in RESULT_KEYWORDS if w in tokens) + sum(1 for w in ARABIC_RESULT if w in tokens)
 
-    pts += sum(3 for w in ARABIC_VIRAL if w in tokens)
-    pts += sum(2 for w in ARABIC_HOOK if w in tokens)
-    pts += sum(2 for w in ARABIC_EMOTION if w in tokens)
-    pts += sum(2 for w in ARABIC_RESULT if w in tokens)
+    # Base score centered at 5.5
+    score = 5.5
 
-    # Question & Curiosity bonus
+    # Viral keywords with diminishing returns (log scaling)
+    if viral_hits > 0:
+        score += min(2.5, 0.9 * math.log2(1 + viral_hits))
+
+    # Hook & curiosity
+    if hook_hits > 0:
+        score += min(1.2, 0.5 * math.log2(1 + hook_hits))
     if "?" in text or "؟" in text:
-        pts += 3
+        score += 0.4
     if "!" in text:
-        pts += 2
+        score += 0.3
 
-    # Concrete facts & numbers bonus (e.g. 50%, $1000, 3 years)
+    # Emotion & Outcome
+    if emotion_hits > 0:
+        score += min(1.0, 0.4 * math.log2(1 + emotion_hits))
+    if result_hits > 0:
+        score += min(1.0, 0.4 * math.log2(1 + result_hits))
+
+    # Numbers & specificity
     if re.search(r"\b\d+\b", text):
-        pts += 2
+        score += 0.3
 
-    # Speech pacing / density bonus (sweet spot: 2.0 to 3.8 words per second)
-    word_count = len(tokens)
+    # Speech pacing (sweet spot: 2.0 to 3.8 words/sec)
     dur = max(5.0, float(duration))
-    words_per_sec = word_count / dur
-    if 2.0 <= words_per_sec <= 3.8:
-        pts += 2
-    elif words_per_sec < 1.0:
-        pts -= 2  # Too slow / empty silence
+    wps = len(tokens) / dur
+    if 2.0 <= wps <= 3.8:
+        score += 0.3
+    elif wps < 1.0:
+        score -= 0.8  # Long silence / sparse speech
 
-    # Sentence completeness bonus
+    # Sentence boundary closure
     if text.endswith((".", "!", "?", "。", "！", "؟")):
-        pts += 2
+        score += 0.2
 
-    # Normalized score between 4.0 and 9.5
-    raw_score = 4.5 + (pts * 0.35)
-    return round(min(9.5, max(4.0, raw_score)), 2)
+    return round(min(9.2, max(4.5, score)), 1)
 
 
 # ---------------------------------------------------------------------------
@@ -292,8 +300,8 @@ Return JSON ONLY:
                     "hook": title,
                     "score_source": "ollama",
                 }
-    except Exception:
-        pass  # Graceful fallback handled below
+    except Exception as exc:
+        print(f"[SELECTOR NOTE] LLM Judge notice: {exc}; using calibrated heuristic.")
 
     # Heuristic fallback if LLM is unavailable or times out
     fallback_title = _clean_hook_title("", text)
