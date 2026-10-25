@@ -9,12 +9,12 @@
 
 | البند | القيمة |
 |---|---|
-| المرحلة الحالية | Phases 0, 1, 2, 3, 4, 5, 6, 7, 8 مكتملة بنجاح 100% |
-| آخر git tag | phase-8-done |
-| آخر مرحلة ناجحة | Phase 8 |
-| الأمر المعروف الشغال لتجربة المشروع | `.\.venv\Scripts\python.exe tests/test_fixes.py` و `.\.venv\Scripts\python.exe eval/measure_selection.py` |
+| المرحلة الحالية | Phases 0–9 + Features F-V, F2, F3, F5, F6, F7 مكتملة ومختبرة بنجاح 100% |
+| آخر git tag | feat-f7-done |
+| آخر مرحلة ناجحة | Features F2, F3, F5, F6, F7 (Classifier, Punch-in Zoom, Jump Cuts, Templates & Alternative Hooks, Audio Loudnorm) |
+| الأمر المعروف الشغال لتجربة المشروع | `.\.venv\Scripts\python.exe tests/test_fixes.py` و `.\.venv\Scripts\python.exe tests/test_core.py` و `.\.venv\Scripts\python.exe eval/measure_selection.py` |
 | فيديو الاختبار القياسي | يحدده المستخدم أو عبر رابط YouTube في app.main |
-| مشاكل مفتوحة تمنع التقدم | لا توجد مشاكل مفتوحة؛ اختيار الكليبات يغطي 100% من الفيديو بالنوافذ المنزلقة، والتقييم في الـ VRAM بدون تهنيج وسريع جداً، وحساب السكور عادل بدون انحراف الفشل، والتعويض التلقائي (Render Backfill) يضمن إنتاج 3 كليبات على الأقل دائماً |
+| مشاكل مفتوحة تمنع التقدم | لا توجد مشاكل مفتوحة؛ جميع الاختبارات ناجحة 100%، وتصنيف الفيديو والزوم وقص الصمت والقوالب والمعايرة الصوتية مدمجة وشغالة محلياً 100% |
 
 ## 2) قرارات المستخدم المعتمدة
 
@@ -41,6 +41,30 @@
 ```
 
 ## 4) السجل (الأحدث في الأعلى)
+
+### [0016] 2026-10-26 | Features F2, F3, F5, F6, F7 | حزمة ميزات التحرير والذكاء المتقدمة
+- النوع: CODE | CONFIG | TEST | FEAT
+- الملفات: app/core/classifier.py, app/core/render.py, app/core/settings.py, app/core/timeline.py, app/core/hook.py, app/core/pipeline.py, app/core/config.py, app/static/index.html, tests/test_fixes.py
+- السبب: إنجاز خارطة الطريق المعتمدة V2 لنقل التطبيق إلى مستوى منافسة كامل لمنصة OpusClip محلياً.
+- ماذا تم إنجازه واختباره:
+  1. **تصنيف نوع المحتوى وتوجيه التخطيط التلقائي (Feature F2)**:
+     - إنشاء `app/core/classifier.py` للتصنيف متعدد الإشارات (Talking Head, Podcast, Gaming/Screen, B-roll/Scenic).
+     - اختيار التخطيط الأمثل تلقائياً (`center`, `split_screen`, `blur_letterbox`).
+  2. **الزوم الذكي المتزامن ومؤثرات Punch-in Zoom (Feature F3)**:
+     - تحديث محرك الرندر FFmpeg بتطبيق زوم خاطف متزامن على فترات التركيز وكلمات التأكيد عبر `overlay` الشرطي السريع بدون أي بطء أو `zoompan`.
+  3. **قص الصمت والقفزات السريعة (Feature F5 - Jump Cuts)**:
+     - توسيع `app/core/timeline.py` وتطبيق فلترة `select` و`aselect` لقص فترات الصمت (>0.6 ثانية) تلقائياً، مع إعادة ضبط دقيقة لطوابع الكلمات والترجمة لتظل متزامنة بنسبة 100%.
+  4. **قوالب الكابشن و3 خيارات هوك بديلة (Feature F6)**:
+     - دعم 5 قوالب جاهزة للكابشن في الإعدادات والواجهة (`opus_cyan`, `karaoke_gold`, `neon_green`, `clean_minimal`, `fire_red`).
+     - توليد وتوثيق 3 خيارات هوك بديلة مميزة لكل كليب في الـ manifest وواجهة الويب لاختيار الأنسب.
+  5. **المعالجة الصوتية والمعايرة الاحترافية (Feature F7 - Loudnorm)**:
+     - دمج فلتر `loudnorm` المعياري (EBU R128 / ITU-R BS.1770 بمستوى -16 LUFS) لضمان صوت واضح ومرتفع ومتوازن لجميع مقاطع الجوال.
+- الدليل/الاختبار:
+  - `tests/test_fixes.py`: 17/17 اختبار PASS بنجاح يغطي كافة الميزات.
+  - `tests/test_core.py`: رندر كامل لنواة المشروع PASS بنجاح.
+  - `/api/health`: جميع المحركات (FFmpeg, Ollama, Whisper, Vision) تعمل محلياً بحالة ممتازة.
+- الحالة: PASS 100%
+- الرجوع: Git tag `feat-f7-done`
 
 ### [0015] 2026-10-26 | Phase T & Feature F-V | استلام المشروع الكامل، التثبت التجريبي، وإنجاز عقد F-V للشكل والكابشن
 - النوع: AUDIT | CODE | CONFIG | TEST | TAKEOVER
