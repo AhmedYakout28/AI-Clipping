@@ -159,21 +159,21 @@ class Pipeline:
             except Exception:
                 pass
 
-    def run(self, url, progress_callback=None, settings=None):
+    def run(self, url, progress_callback=None, settings=None, query=None):
         try:
-            return self._run_url(url, progress_callback, settings)
+            return self._run_url(url, progress_callback, settings, query=query)
         except Exception:
             self._save_error()
             raise
 
-    def run_local(self, video_path, progress_callback=None, settings=None):
+    def run_local(self, video_path, progress_callback=None, settings=None, query=None):
         try:
-            return self._run_local(video_path, progress_callback, settings)
+            return self._run_local(video_path, progress_callback, settings, query=query)
         except Exception:
             self._save_error()
             raise
 
-    def _run_url(self, url, progress_callback, settings=None):
+    def _run_url(self, url, progress_callback, settings=None, query=None):
         self._progress(progress_callback, "1/7 Reading source metadata...")
         source = inspect_source(url, self.download_dir)
         duration = float(source.get("duration") or 0)
@@ -193,7 +193,7 @@ class Pipeline:
         _write_json(self.work_dir / "transcript.json", segments)
 
         self._progress(progress_callback, "4/7 Discovering candidate moments...")
-        candidates = select_candidates(segments)
+        candidates = select_candidates(segments, query=query)
         candidates = [
             item
             for item in (
@@ -481,7 +481,7 @@ class Pipeline:
 
         return result
 
-    def _run_local(self, video_path, progress_callback, settings=None):
+    def _run_local(self, video_path, progress_callback, settings=None, query=None):
         source = Path(video_path)
         if not source.exists():
             raise FileNotFoundError(f"Video not found: {source}")
@@ -495,7 +495,7 @@ class Pipeline:
         duration = float(segments[-1]["end"])
 
         self._progress(progress_callback, "2/5 Discovering candidate moments...")
-        candidates = select_candidates(segments)
+        candidates = select_candidates(segments, query=query)
         candidates = [
             item
             for item in (

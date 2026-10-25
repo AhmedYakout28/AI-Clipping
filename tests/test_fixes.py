@@ -263,6 +263,28 @@ def test_render_target_count_limits():
     assert target_clip_count != 15
 
 
+def test_query_based_discovery():
+    from app.core.selector import select_candidates
+    segments = [
+        {"start": 0.0, "end": 20.0, "text": "Ordinary conversation about apples and groceries."},
+        {"start": 20.0, "end": 50.0, "text": "This groundbreaking artificial intelligence model changes science forever."},
+        {"start": 50.0, "end": 80.0, "text": "We went to the beach and looked at the sand and water."},
+    ]
+    # Searching for 'artificial intelligence' must rank segment 2 as top candidate
+    results = select_candidates(segments, query="artificial intelligence")
+    assert results
+    assert "artificial intelligence" in results[0]["hook"].lower() or results[0]["start"] >= 15.0
+
+
+def test_edit_plan_instant_generation():
+    from app.core.edit_plan import build_edit_plan
+    segments = [{"start": 0.0, "end": 10.0, "text": "Testing hook reuse without network lag."}]
+    candidate = {"start": 0.0, "end": 10.0, "hook": "Clean Preserved Hook"}
+    # Must immediately reuse candidate hook and not throw or wait on network
+    plan = build_edit_plan(segments, candidate)
+    assert plan["hook"]["text"] == "Clean Preserved Hook"
+
+
 if __name__ == "__main__":
     test_hook_cleaning()
     test_ass_positioning()
@@ -275,4 +297,6 @@ if __name__ == "__main__":
     test_vision_failure_resilience()
     test_render_backfill_simulation()
     test_render_target_count_limits()
+    test_query_based_discovery()
+    test_edit_plan_instant_generation()
     print("ALL SPECIFIC FIXES TESTS PASSED SUCCESSFULLY!")

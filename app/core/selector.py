@@ -244,17 +244,42 @@ def _normalize_candidate(raw: Dict[str, Any], duration: float) -> Dict[str, Any]
 # Targeted In-VRAM LLM Judge (Fast & Reliable, Fits in GPU)
 # ---------------------------------------------------------------------------
 
-def _judge_candidate_llm(candidate: Dict[str, Any], timeout: int = 15) -> Dict[str, Any]:
+def _check_or_start_ollama() -> bool:
+    """Ensure Ollama service is alive; try to spawn if stopped."""
+    try:
+        r = requests.get(f"{OLLAMA_URL}/api/tags", timeout=2)
+        if r.ok:
+            return True
+    except Exception:
+        pass
+
+    try:
+        import subprocess
+        import time
+        subprocess.Popen(["ollama", "serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(2)
+        r = requests.get(f"{OLLAMA_URL}/api/tags", timeout=3)
+        return r.ok
+    except Exception:
+        return False
+
+
+def _judge_candidate_llm(candidate: Dict[str, Any], query: str | None = None, timeout: int = 30) -> Dict[str, Any]:
     """
     Judge an individual candidate window using Qwen3 in GPU VRAM (num_ctx: 1024).
-    Fast (1-2s response), robust, and calibrated with Hook / Flow / Value rubric.
+    Fast, robust, and calibrated with Hook / Flow / Value rubric.
+    Supports optional topic query boost (Roadmap R5).
     """
     text = str(candidate.get("text", "")).strip()
     words = re.findall(r"[\wÀ-ÿ']+", text)
     snippet = " ".join(words[:110])  # Keep prompt compact
 
+    topic_instruction = ""
+    if query and str(query).strip():
+        topic_instruction = f"\nTARGET FOCUS TOPIC: \"{str(query).strip()}\" (Prioritize relevance to this topic)."
+
     prompt = f"""You are an elite short-form video editor judge (OpusClip style).
-Rate this candidate moment from 1.0 to 10.0 for virality and provide a punchy 3-5 word title based directly on the speech.
+Rate this candidate moment from 1.0 to 10.0 for virality and provide a punchy 3-5 word title based directly on the speech.{topic_instruction}
 
 CLIP TEXT:
 "{snippet}"
@@ -263,6 +288,7 @@ Return JSON ONLY:
 {{"hook": 8.5, "flow": 8.0, "value": 9.0, "title": "Catchy Title Here"}}"""
 
     try:
+        _check_or_start_ollama()
         response = requests.post(
             f"{OLLAMA_URL}/api/chat",
             json={
@@ -322,7 +348,7 @@ Return JSON ONLY:
 # Public Discovery Entry Points
 # ---------------------------------------------------------------------------
 
-def _fallback(segments: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _fallback(segments: List[Dict[str, Any]], query: str | None = None) -> List[Dict[str, Any]]:
     """Guaranteed 100% timeline coverage fallback with token heuristics."""
     if not segments:
         return []
@@ -332,12 +358,19 @@ def _fallback(segments: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     if not windows:
         return []
 
+    query_tokens = _extract_tokens(query) if query else set()
+
     for w in windows:
-        w["h_score"] = _score_text(w["text"], w["duration"])
+        h = _score_text(w["text"], w["duration"])
+        if query_tokens:
+            q_hits = len(query_tokens.intersection(_extract_tokens(w["text"])))
+            if q_hits > 0:
+                h = min(9.5, h + min(2.5, 1.2 * q_hits))
+        w["h_score"] = h
         w["text_score"] = w["h_score"]
         w["hook"] = _clean_hook_title("", w["text"])
         w["score_source"] = "heuristic_fallback"
-        w["reason"] = "Top viral moment"
+        w["reason"] = f"Top moment{' for ' + query if query else ''}"
 
     windows = _dedupe(windows, threshold=0.50)
     return [
@@ -347,10 +380,11 @@ def _fallback(segments: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     ][:DISCOVERY_COUNT]
 
 
-def select_candidates(segments: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def select_candidates(segments: List[Dict[str, Any]], query: str | None = None) -> List[Dict[str, Any]]:
     """
     Two-stage OpusClip candidate discovery:
     1. Sliding windows across 100% of timeline + token-level heuristic pre-ranking.
+       Supports optional target topic query (Roadmap R5).
     2. Fast in-VRAM LLM Judge on top candidates for precision scoring & hook title.
     """
     if not segments:
@@ -359,11 +393,19 @@ def select_candidates(segments: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     duration = float(segments[-1]["end"])
     windows = _generate_sliding_windows(segments)
     if not windows:
-        return _fallback(segments)
+        return _fallback(segments, query=query)
+
+    query_tokens = _extract_tokens(query) if query else set()
 
     # Stage 1: Pre-rank all 100% timeline windows via fast token heuristic
     for w in windows:
-        w["h_score"] = _score_text(w["text"], w["duration"])
+        h = _score_text(w["text"], w["duration"])
+        # Query relevance boost (Roadmap R5: Prompt-based clipping)
+        if query_tokens:
+            q_hits = len(query_tokens.intersection(_extract_tokens(w["text"])))
+            if q_hits > 0:
+                h = min(9.5, h + min(2.5, 1.2 * q_hits))
+        w["h_score"] = h
         w["text_score"] = w["h_score"]
 
     windows.sort(key=lambda x: x["text_score"], reverse=True)
@@ -377,7 +419,7 @@ def select_candidates(segments: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     # Stage 2: In-VRAM LLM Judge on top candidate windows
     judged_candidates = []
     for cand in top_candidates:
-        judgment = _judge_candidate_llm(cand)
+        judgment = _judge_candidate_llm(cand, query=query)
         cand.update(judgment)
         normalized = _normalize_candidate(cand, duration)
         if normalized:
@@ -394,9 +436,9 @@ def select_candidates(segments: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 
 # Backward-compatible names
-def select(segments):
-    return select_candidates(segments)
+def select(segments, query=None):
+    return select_candidates(segments, query=query)
 
 
-def select_clips(segments, transcript_text=None):
-    return select_candidates(segments)
+def select_clips(segments, transcript_text=None, query=None):
+    return select_candidates(segments, query=query)

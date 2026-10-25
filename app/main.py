@@ -11,7 +11,7 @@ if sys.platform == "win32":
     if hasattr(sys.stderr, "buffer") and getattr(sys.stderr, "encoding", "").lower() != "utf-8":
         sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8", errors="replace", line_buffering=True)
 
-from fastapi import BackgroundTasks, FastAPI, File, HTTPException, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -42,6 +42,7 @@ jobs_lock = threading.Lock()
 class JobIn(BaseModel):
     url: str
     settings: dict | None = None
+    query: str | None = None
 
 
 def _set_status(job_id, **updates):
@@ -67,14 +68,14 @@ def _run_job(job_id, worker):
         _set_status(job_id, status="error", message=str(exc))
 
 
-def _run_url(job_id, url, settings=None):
+def _run_url(job_id, url, settings=None, query=None):
     pipeline = Pipeline(job_id)
-    _run_job(job_id, lambda progress: pipeline.run(url, progress, settings=settings))
+    _run_job(job_id, lambda progress: pipeline.run(url, progress, settings=settings, query=query))
 
 
-def _run_file(job_id, source, settings=None):
+def _run_file(job_id, source, settings=None, query=None):
     pipeline = Pipeline(job_id)
-    _run_job(job_id, lambda progress: pipeline.run_local(source, progress, settings=settings))
+    _run_job(job_id, lambda progress: pipeline.run_local(source, progress, settings=settings, query=query))
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -131,12 +132,12 @@ def create_job(data: JobIn, bg: BackgroundTasks):
             "message": "Queued",
         }
 
-    bg.add_task(_run_url, job_id, url, data.settings)
+    bg.add_task(_run_url, job_id, url, data.settings, data.query)
     return jobs[job_id]
 
 
 @app.post("/api/jobs/upload")
-async def upload_job(bg: BackgroundTasks, file: UploadFile = File(...)):
+async def upload_job(bg: BackgroundTasks, file: UploadFile = File(...), query: str = Form(None)):
     allowed = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
     filename = file.filename or "upload.mp4"
     extension = Path(filename).suffix.lower()
@@ -158,7 +159,7 @@ async def upload_job(bg: BackgroundTasks, file: UploadFile = File(...)):
             "message": "Uploaded. Queued for processing.",
         }
 
-    bg.add_task(_run_file, job_id, source)
+    bg.add_task(_run_file, job_id, source, None, query)
     return jobs[job_id]
 
 

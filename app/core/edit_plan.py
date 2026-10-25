@@ -127,8 +127,16 @@ def build_edit_plan(segments, candidate, visual=None, settings=None):
     if not transcript:
         transcript = str(candidate.get('hook', '') or candidate.get('reason', '') or '').strip()
 
-    hooks = generate_hooks(transcript, candidate, visual)
-    hook = choose_hook(hooks, transcript, candidate)
+    existing_hook = candidate.get('hook') or candidate.get('hook_text') or candidate.get('title')
+    if existing_hook and len(str(existing_hook).strip()) >= 2:
+        from .hook import _clean
+        hook = _clean(existing_hook)
+        hooks = [hook] if hook else generate_hooks(transcript, candidate, visual)
+        if not hook and hooks:
+            hook = hooks[0]
+    else:
+        hooks = generate_hooks(transcript, candidate, visual)
+        hook = choose_hook(hooks, transcript, candidate)
 
     plan = _fallback(duration)
     plan['hook']['text'] = hook
@@ -259,40 +267,41 @@ Return ONLY valid JSON with these fields (omit empty arrays/objects):
 
 ALL TIMES MUST BE WITHIN 0..{duration:.2f}. Be precise. Sparing but high-impact.'''
 
-    ai = _json_response(config.OLLAMA_TEXT_MODEL, prompt)
-    if ai:
-        plan['zoom_events'] = _clamp_events(ai.get('zoom_events'), duration) + plan['zoom_events']
-        plan['zoom_events'] = plan['zoom_events'][:3]
-        
-        plan['emphasis'] = (ai.get('emphasis') if isinstance(ai.get('emphasis'), list) else []) + plan['emphasis']
-        # Deduplicate emphasis
-        seen = set()
-        uniq_emphasis = []
-        for e in plan['emphasis']:
-            if isinstance(e, dict) and e.get('word') not in seen:
-                seen.add(e['word'])
-                uniq_emphasis.append(e)
-        plan['emphasis'] = uniq_emphasis[:15]
+    # Only call LLM for edit plan if explicitly enabled in settings;
+    # default uses instant deterministic timing + speaker_x focus to avoid 25s render latency.
+    if settings.get('use_llm_edit_plan', False):
+        ai = _json_response(config.OLLAMA_TEXT_MODEL, prompt)
+        if ai:
+            plan['zoom_events'] = _clamp_events(ai.get('zoom_events'), duration) + plan['zoom_events']
+            plan['zoom_events'] = plan['zoom_events'][:3]
+            
+            plan['emphasis'] = (ai.get('emphasis') if isinstance(ai.get('emphasis'), list) else []) + plan['emphasis']
+            seen = set()
+            uniq_emphasis = []
+            for e in plan['emphasis']:
+                if isinstance(e, dict) and e.get('word') not in seen:
+                    seen.add(e['word'])
+                    uniq_emphasis.append(e)
+            plan['emphasis'] = uniq_emphasis[:15]
+            plan['emoji'] = []
 
-        plan['emoji'] = []  # Always empty — emojis disabled
+            plan['replay'] = _clamp_events(ai.get('replay'), duration) + plan['replay']
+            plan['replay'] = plan['replay'][:2]
 
-        plan['replay'] = _clamp_events(ai.get('replay'), duration) + plan['replay']
-        plan['replay'] = plan['replay'][:2]
+            plan['freeze'] = _clamp_events(ai.get('freeze'), duration) + plan['freeze']
+            plan['freeze'] = plan['freeze'][:2]
 
-        plan['freeze'] = _clamp_events(ai.get('freeze'), duration) + plan['freeze']
-        plan['freeze'] = plan['freeze'][:2]
+            if isinstance(ai.get('sfx'), list):
+                plan['sfx'] = ai['sfx'] + plan['sfx']
 
-        if isinstance(ai.get('sfx'), list):
-            plan['sfx'] = ai['sfx'] + plan['sfx']
+            if isinstance(ai.get('music'), dict):
+                plan['music'] = dict(ai['music'])
 
-        if isinstance(ai.get('music'), dict):
-            plan['music'] = dict(ai['music'])
+            if isinstance(ai.get('caption_style'), list):
+                plan['caption_style'] = ai['caption_style']
 
-        if isinstance(ai.get('caption_style'), list):
-            plan['caption_style'] = ai['caption_style']
-
-        if isinstance(ai.get('transition'), dict):
-            plan['transition'] = dict(ai['transition'])
+            if isinstance(ai.get('transition'), dict):
+                plan['transition'] = dict(ai['transition'])
 
         if isinstance(ai.get('ending'), dict):
             plan['ending'] = dict(ai['ending'])
