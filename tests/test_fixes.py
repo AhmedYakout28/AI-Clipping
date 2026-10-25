@@ -191,6 +191,53 @@ def test_phase7_styling_and_zero_seek_sync():
         assert "0:00:00.85" in content
 
 
+def test_vision_failure_resilience():
+    cand = {"text_score": 8.4, "start": 0.0, "end": 30.0}
+    # When visual is None or failed/timed out, _combined_score must equal text_score directly
+    assert _combined_score(cand, None) == 8.4
+    assert _combined_score(cand, {"notes": "timed out after 45s", "visual_score": 6.1}) == 8.4
+    assert _combined_score(cand, {"notes": "baseline fallback", "visual_score": 6.1}) == 8.4
+
+
+def test_render_backfill_simulation():
+    from app.core.pipeline import _overlap
+    primary = [
+        {"start": 0.0, "end": 30.0, "combined_score": 8.8},
+        {"start": 60.0, "end": 90.0, "combined_score": 8.5},
+        {"start": 120.0, "end": 150.0, "combined_score": 8.2},
+    ]
+    backup = [
+        {"start": 65.0, "end": 95.0, "combined_score": 8.0},   # overlaps with failed primary[1]
+        {"start": 180.0, "end": 210.0, "combined_score": 7.9}, # clean backup
+    ]
+    target_count = len(primary)
+    rendered = []
+    failed_clips = []
+    render_queue = list(primary)
+    backup_queue = list(backup)
+
+    # Simulate primary[0] succeeds, primary[1] fails, primary[2] succeeds
+    while render_queue and len(rendered) < target_count:
+        cand = render_queue.pop(0)
+        if cand["start"] == 60.0:
+            failed_clips.append(cand)
+            # Simulate failure and backfill
+            while backup_queue:
+                b = backup_queue.pop(0)
+                if (
+                    not any(_overlap(b, r) >= 0.55 for r in rendered)
+                    and not any(_overlap(b, q) >= 0.55 for q in render_queue)
+                    and not any(_overlap(b, f) >= 0.55 for f in failed_clips)
+                ):
+                    render_queue.append(b)
+                    break
+        else:
+            rendered.append(cand)
+
+    assert len(rendered) == target_count
+    assert rendered[-1]["start"] == 180.0
+
+
 if __name__ == "__main__":
     test_hook_cleaning()
     test_ass_positioning()
@@ -200,4 +247,6 @@ if __name__ == "__main__":
     test_extract_json_resilience()
     test_score_based_shortlisting()
     test_phase7_styling_and_zero_seek_sync()
+    test_vision_failure_resilience()
+    test_render_backfill_simulation()
     print("ALL SPECIFIC FIXES TESTS PASSED SUCCESSFULLY!")

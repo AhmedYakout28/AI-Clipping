@@ -61,8 +61,14 @@ def _visual_score(visual):
 
 def _combined_score(candidate, visual):
     text = _text_score(candidate)
+    if not visual:
+        return round(text, 2)
+    notes = str(visual.get("notes", "")).lower()
+    if "timed out" in notes or "baseline" in notes or "failed" in notes:
+        # Vision was degraded/timed-out; do not artificially elevate or penalize
+        return round(text, 2)
     v_score = _visual_score(visual)
-    return round(text * 0.55 + v_score * 0.45, 2)
+    return round(text * 0.70 + v_score * 0.30, 2)
 
 
 def _overlap(a, b):
@@ -187,7 +193,12 @@ class Pipeline:
         if not candidates:
             raise RuntimeError("No clip candidates were discovered.")
 
-        candidates.sort(key=lambda item: item["text_score"], reverse=True)
+        # Refine boundaries using word timestamps for cleaner cuts BEFORE vision & ranking
+        effective_duration = float(segments[-1]["end"]) if segments else duration
+        for cand in candidates:
+            cand.update(refine_candidate(cand, segments, effective_duration, CLIP_MIN_SECONDS, CLIP_MAX_SECONDS))
+
+        candidates.sort(key=lambda item: item.get("text_score", 0), reverse=True)
         _write_json(self.work_dir / "candidates.json", candidates)
 
         # Pre-deduplicate so overlapping moments are merged
@@ -207,7 +218,7 @@ class Pipeline:
             f"5/7 Vision analysis on {len(shortlist)} top-scored moments (Scores: {scores_summary})...",
         )
 
-        stream = resolve_video_stream(url)
+        stream = resolve_video_stream(url) if VISION_ENABLED else None
         analyzed = []
         for index, candidate in enumerate(shortlist, 1):
             start = candidate["start"]
@@ -219,34 +230,61 @@ class Pipeline:
                 f"Vision candidate {index}/{len(shortlist)} [{start:.1f}s -> {end:.1f}s | Score: {cand_score:.1f}/10 | '{cand_hook}']...",
             )
 
-            try:
-                frames = extract_remote_frames(stream, start, end, count=2)
+            if VISION_ENABLED and stream:
+                try:
+                    frames = extract_remote_frames(stream, start, end, count=2)
 
-                visual = analyze_frames(
-                    frames,
-                    self.work_dir / f"vision_{index:02d}",
-                )
-                cleanup_frames(frames)
+                    visual = analyze_frames(
+                        frames,
+                        self.work_dir / f"vision_{index:02d}",
+                    )
+                    cleanup_frames(frames)
 
+                    enriched = dict(candidate)
+                    enriched["visual"] = visual
+                    enriched["visual_score"] = round(_visual_score(visual), 1)
+                    enriched["combined_score"] = round(_combined_score(candidate, visual), 1)
+                    enriched["segment_path"] = ""
+                    analyzed.append(enriched)
+                    self._progress(
+                        progress_callback,
+                        f"  ✓ Candidate {index} final score: {enriched['combined_score']:.1f}/10 (Visual: {enriched['visual_score']:.1f}/10)",
+                    )
+
+                except Exception as exc:
+                    self._progress(
+                        progress_callback,
+                        f"  ⚠ Candidate {index} visual note: {exc} (falling back to text score {cand_score:.1f}/10)",
+                    )
+                    enriched = dict(candidate)
+                    enriched["visual"] = None
+                    enriched["visual_score"] = 0.0
+                    enriched["combined_score"] = round(cand_score, 1)
+                    enriched["segment_path"] = ""
+                    analyzed.append(enriched)
+            else:
                 enriched = dict(candidate)
-                enriched["visual"] = visual
-                enriched["visual_score"] = round(_visual_score(visual), 1)
-                enriched["combined_score"] = round(_combined_score(candidate, visual), 1)
+                enriched["visual"] = None
+                enriched["visual_score"] = 0.0
+                enriched["combined_score"] = round(cand_score, 1)
                 enriched["segment_path"] = ""
                 analyzed.append(enriched)
-                self._progress(
-                    progress_callback,
-                    f"  ✓ Candidate {index} final score: {enriched['combined_score']:.1f}/10 (Visual: {enriched['visual_score']:.1f}/10)",
-                )
 
-            except Exception as exc:
-                self._progress(
-                    progress_callback,
-                    f"Candidate {index} note: {exc}",
-                )
+        # Include remaining candidates from pre_deduped into candidate pool
+        seen_cand_keys = {(round(c["start"], 1), round(c["end"], 1)) for c in analyzed}
+        for candidate in pre_deduped:
+            key = (round(candidate["start"], 1), round(candidate["end"], 1))
+            if key not in seen_cand_keys:
+                enriched = dict(candidate)
+                enriched["visual"] = None
+                enriched["visual_score"] = 0.0
+                enriched["combined_score"] = round(candidate.get("text_score", 0.0), 1)
+                enriched["segment_path"] = ""
+                analyzed.append(enriched)
+                seen_cand_keys.add(key)
 
         if not analyzed:
-            raise RuntimeError("All visual candidates failed.")
+            raise RuntimeError("No valid candidates after analysis.")
 
         self._progress(progress_callback, "6/7 Ranking by quality score and removing duplicates...")
         deduped = _deduplicate(analyzed)
@@ -255,7 +293,9 @@ class Pipeline:
         above = [c for c in deduped if c.get("combined_score", 0) >= SCORE_THRESHOLD]
         if len(above) < MIN_CLIPS:
             above = deduped[:MIN_CLIPS]
-        final_candidates = above[:MAX_CLIPS]  # hard safety ceiling
+        target_clip_count = min(len(above), MAX_CLIPS)
+        final_candidates = above[:target_clip_count]
+        backup_candidates = [c for c in deduped if c not in final_candidates]
 
         final_scores_str = ", ".join(f"{c['combined_score']:.1f}/10" for c in final_candidates)
         self._progress(
@@ -263,17 +303,9 @@ class Pipeline:
             f"Selected {len(final_candidates)} clips for rendering (Scores: {final_scores_str})",
         )
 
-        if not final_candidates:
-            raise RuntimeError("No final candidates remained after ranking.")
-
-        # Refine boundaries using word timestamps for cleaner cuts
-        effective_duration = float(segments[-1]["end"]) if segments else duration
-        for cand in final_candidates:
-            cand.update(refine_candidate(cand, segments, effective_duration, CLIP_MIN_SECONDS, CLIP_MAX_SECONDS))
-
         _write_json(self.work_dir / "final_candidates.json", final_candidates)
 
-        self._progress(progress_callback, f"7/7 Rendering {len(final_candidates)} clip(s) with full audio (temporary segments)...")
+        self._progress(progress_callback, f"7/7 Rendering up to {target_clip_count} clip(s) with full audio (temporary segments)...")
         rendered = []
         failed_clips = []
         warnings = []
@@ -286,9 +318,16 @@ class Pipeline:
             except Exception:
                 pass
 
-        _log(f"Starting render of {len(final_candidates)} clips for job {self.job_id}")
+        _log(f"Starting render of target {target_clip_count} clips for job {self.job_id}")
 
-        for index, candidate in enumerate(final_candidates, 1):
+        render_queue = list(final_candidates)
+        backup_queue = list(backup_candidates)
+        attempt_count = 0
+
+        while render_queue and len(rendered) < target_clip_count:
+            candidate = render_queue.pop(0)
+            attempt_count += 1
+            clip_index = len(rendered) + 1
             original_start = float(candidate["start"])
             original_end = float(candidate["end"])
             duration_local = max(0.5, original_end - original_start)
@@ -300,23 +339,23 @@ class Pipeline:
                 original_end,
             )
 
-            output_path = self.output_dir / f"clip_{index:02d}.mp4"
-            visual = candidate.get("visual", {})
+            output_path = self.output_dir / f"clip_{clip_index:02d}.mp4"
+            visual = candidate.get("visual") or {}
             hook = candidate.get("hook") or visual.get("visual_hook", "")
 
             cand_score = candidate.get("combined_score", candidate.get("text_score", 0.0))
             self._progress(
                 progress_callback,
-                f"Fetching short segment & rendering clip {index}/{len(final_candidates)} [{original_start:.1f}s-{original_end:.1f}s | Score: {cand_score:.1f}/10 | Hook: '{hook}']...",
+                f"Fetching short segment & rendering clip {clip_index}/{target_clip_count} [{original_start:.1f}s-{original_end:.1f}s | Score: {cand_score:.1f}/10 | Hook: '{hook}']...",
             )
 
             # Download temporary short segment (with audio & video combined)
             # Pass original_start and original_end directly to ensure 0.0s absolute sync with shifted subtitles
             temp_segment = None
             try:
-                temp_segment = download_segment(url, original_start, original_end, self.download_dir, index)
+                temp_segment = download_segment(url, original_start, original_end, self.download_dir, clip_index)
             except Exception as exc:
-                warn_msg = f"Segment download for clip {index} failed ({exc}), attempting stream fallback..."
+                warn_msg = f"Segment download for clip {clip_index} failed ({exc}), attempting stream fallback..."
                 warnings.append(warn_msg)
                 _log(warn_msg)
                 self._progress(progress_callback, warn_msg)
@@ -336,8 +375,8 @@ class Pipeline:
                     render_source = fresh_stream["url"]
                     stream_headers = fresh_stream.get("http_headers", {})
                 except Exception:
-                    render_source = stream["url"]
-                    stream_headers = stream.get("http_headers", {})
+                    render_source = stream["url"] if stream else ""
+                    stream_headers = stream.get("http_headers", {}) if stream else {}
                 local_clip = {
                     "start": original_start,
                     "end": original_end,
@@ -377,18 +416,33 @@ class Pipeline:
                     "score_source": candidate.get("score_source", "unknown"),
                     "visual": visual,
                 })
-                _log(f"Successfully rendered clip {index} -> {output_path.name} ({duration_local:.1f}s)")
+                _log(f"Successfully rendered clip {clip_index} -> {output_path.name} ({duration_local:.1f}s)")
 
             except Exception as exc:
-                err_msg = f"Clip {index} render failed ({exc})"
-                self._progress(progress_callback, f"{err_msg}, skipping...")
+                err_msg = f"Clip render attempt {attempt_count} failed ({exc})"
+                self._progress(progress_callback, f"{err_msg}, attempting backfill...")
                 _log(err_msg)
                 failed_clips.append({
-                    "index": index,
+                    "attempt": attempt_count,
                     "start": original_start,
                     "end": original_end,
                     "error": str(exc),
                 })
+                # Backfill from backup queue
+                while backup_queue:
+                    backup_cand = backup_queue.pop(0)
+                    if (
+                        not any(_overlap(backup_cand, r) >= 0.55 for r in rendered)
+                        and not any(_overlap(backup_cand, q) >= 0.55 for q in render_queue)
+                        and not any(_overlap(backup_cand, f) >= 0.55 for f in failed_clips)
+                    ):
+                        self._progress(
+                            progress_callback,
+                            f"Backfilling with candidate at {backup_cand['start']:.1f}s (score: {backup_cand.get('combined_score', 0):.1f}/10)...",
+                        )
+                        render_queue.append(backup_cand)
+                        break
+
             finally:
                 # STRICT RULE: Delete temporary segment immediately after render
                 if temp_segment and Path(temp_segment).exists():
@@ -437,8 +491,25 @@ class Pipeline:
             )
             if item
         ]
-        candidates.sort(key=lambda item: item["text_score"], reverse=True)
-        shortlist = candidates[:VISION_CANDIDATES]
+        if not candidates:
+            raise RuntimeError("No clip candidates were discovered.")
+
+        # Refine boundaries using word timestamps for cleaner cuts BEFORE vision & ranking
+        for cand in candidates:
+            cand.update(refine_candidate(cand, segments, duration, CLIP_MIN_SECONDS, CLIP_MAX_SECONDS))
+
+        candidates.sort(key=lambda item: item.get("text_score", 0), reverse=True)
+        _write_json(self.work_dir / "candidates.json", candidates)
+
+        # Pre-deduplicate so overlapping moments are merged
+        pre_deduped = _deduplicate(candidates)
+
+        # Quality-first filtering: keep candidates that meet the quality bar (SCORE_THRESHOLD)
+        high_quality = [c for c in pre_deduped if c.get("text_score", 0) >= SCORE_THRESHOLD]
+        if len(high_quality) < MIN_CLIPS:
+            high_quality = pre_deduped[:MIN_CLIPS]
+
+        shortlist = high_quality[:VISION_CANDIDATES]
 
         self._progress(
             progress_callback,
@@ -447,69 +518,133 @@ class Pipeline:
         analyzed = []
 
         for index, candidate in enumerate(shortlist, 1):
+            start = candidate["start"]
+            end = candidate["end"]
+            cand_score = candidate.get("text_score", 0.0)
             try:
                 visual = analyze_candidate(
                     source,
-                    candidate["start"],
-                    candidate["end"],
+                    start,
+                    end,
                     self.work_dir / f"vision_{index:02d}",
                 )
                 enriched = dict(candidate)
                 enriched["visual"] = visual
-                enriched["visual_score"] = round(_visual_score(visual), 3)
-                enriched["combined_score"] = round(_combined_score(candidate, visual), 3)
+                enriched["visual_score"] = round(_visual_score(visual), 1)
+                enriched["combined_score"] = round(_combined_score(candidate, visual), 1)
                 enriched["segment_path"] = str(source)
                 analyzed.append(enriched)
             except Exception as exc:
-                self._progress(progress_callback, f"Candidate {index} failed: {exc}")
+                self._progress(progress_callback, f"Candidate {index} visual note: {exc} (falling back to text score)")
+                enriched = dict(candidate)
+                enriched["visual"] = None
+                enriched["visual_score"] = 0.0
+                enriched["combined_score"] = round(cand_score, 1)
+                enriched["segment_path"] = str(source)
+                analyzed.append(enriched)
+
+        # Include remaining candidates from pre_deduped into candidate pool
+        seen_cand_keys = {(round(c["start"], 1), round(c["end"], 1)) for c in analyzed}
+        for candidate in pre_deduped:
+            key = (round(candidate["start"], 1), round(candidate["end"], 1))
+            if key not in seen_cand_keys:
+                enriched = dict(candidate)
+                enriched["visual"] = None
+                enriched["visual_score"] = 0.0
+                enriched["combined_score"] = round(candidate.get("text_score", 0.0), 1)
+                enriched["segment_path"] = str(source)
+                analyzed.append(enriched)
+                seen_cand_keys.add(key)
 
         if not analyzed:
-            raise RuntimeError("All visual candidates failed.")
+            raise RuntimeError("No valid candidates after analysis.")
 
         self._progress(progress_callback, "4/5 Selecting final clips...")
         deduped = _deduplicate(analyzed)
         above = [c for c in deduped if c.get("combined_score", 0) >= SCORE_THRESHOLD]
         if len(above) < MIN_CLIPS:
             above = deduped[:MIN_CLIPS]
-        final_candidates = above[:MAX_CLIPS]
-
-        for cand in final_candidates:
-            cand.update(refine_candidate(cand, segments, duration, CLIP_MIN_SECONDS, CLIP_MAX_SECONDS))
+        target_clip_count = min(len(above), MAX_CLIPS)
+        final_candidates = above[:target_clip_count]
+        backup_candidates = [c for c in deduped if c not in final_candidates]
 
         _write_json(self.work_dir / "final_candidates.json", final_candidates)
 
-        self._progress(progress_callback, "5/5 Rendering...")
+        self._progress(progress_callback, f"5/5 Rendering up to {target_clip_count} clip(s)...")
         rendered = []
-        for index, candidate in enumerate(final_candidates, 1):
-            output_path = self.output_dir / f"clip_{index:02d}.mp4"
-            visual = candidate.get("visual", {})
+        failed_clips = []
+        render_queue = list(final_candidates)
+        backup_queue = list(backup_candidates)
+        attempt_count = 0
+
+        while render_queue and len(rendered) < target_clip_count:
+            candidate = render_queue.pop(0)
+            attempt_count += 1
+            clip_index = len(rendered) + 1
+            original_start = float(candidate["start"])
+            original_end = float(candidate["end"])
+            duration_local = max(0.5, original_end - original_start)
+
+            output_path = self.output_dir / f"clip_{clip_index:02d}.mp4"
+            visual = candidate.get("visual") or {}
+            hook = candidate.get("hook") or visual.get("visual_hook", "")
             local_segments = shift_segments(
                 segments,
-                candidate["start"],
-                candidate["end"],
+                original_start,
+                original_end,
             )
 
-            render_clip(
-                source=source,
-                segments=local_segments,
-                clip={"start": candidate["start"], "end": candidate["end"]},
-                out_path=output_path,
-                hook=candidate.get("hook") or visual.get("visual_hook", ""),
-                visual_hook=visual.get("visual_hook", ""),
-                layout=visual.get("layout", "center"),
-                visual=visual,
-                candidate=candidate,
-                settings=settings,
-            )
+            try:
+                render_clip(
+                    source=source,
+                    segments=local_segments,
+                    clip={"start": original_start, "end": original_end},
+                    out_path=output_path,
+                    hook=hook,
+                    visual_hook=visual.get("visual_hook", ""),
+                    layout=visual.get("layout", "center"),
+                    visual=visual,
+                    candidate=candidate,
+                    settings=settings,
+                )
 
-            rendered.append({
-                "file": f"/outputs/{self.job_id}/{output_path.name}",
-                "start": candidate["start"],
-                "end": candidate["end"],
-                "hook": candidate.get("hook", ""),
-                "reason": candidate.get("reason", ""),
-                "combined_score": candidate.get("combined_score", 0),
-            })
+                cand_final_score = round(candidate.get("combined_score", candidate.get("text_score", 7.5)), 1)
+                rendered.append({
+                    "file": f"/outputs/{self.job_id}/{output_path.name}",
+                    "start": original_start,
+                    "end": original_end,
+                    "duration": round(duration_local, 2),
+                    "hook": hook,
+                    "reason": candidate.get("reason", ""),
+                    "score": cand_final_score,
+                    "score_display": f"{cand_final_score:.1f}/10",
+                    "text_score": round(candidate.get("text_score", 0), 1),
+                    "visual_score": round(candidate.get("visual_score", 0), 1),
+                    "combined_score": cand_final_score,
+                    "score_source": candidate.get("score_source", "unknown"),
+                    "visual": visual,
+                })
+            except Exception as exc:
+                self._progress(progress_callback, f"Clip render attempt {attempt_count} failed ({exc}), attempting backfill...")
+                failed_clips.append({
+                    "attempt": attempt_count,
+                    "start": original_start,
+                    "end": original_end,
+                    "error": str(exc),
+                })
+                while backup_queue:
+                    backup_cand = backup_queue.pop(0)
+                    if (
+                        not any(_overlap(backup_cand, r) >= 0.55 for r in rendered)
+                        and not any(_overlap(backup_cand, q) >= 0.55 for q in render_queue)
+                        and not any(_overlap(backup_cand, f) >= 0.55 for f in failed_clips)
+                    ):
+                        self._progress(
+                            progress_callback,
+                            f"Backfilling with candidate at {backup_cand['start']:.1f}s (score: {backup_cand.get('combined_score', 0):.1f}/10)...",
+                        )
+                        render_queue.append(backup_cand)
+                        break
 
         result = {
             "job_id": self.job_id,
@@ -518,6 +653,8 @@ class Pipeline:
             "candidate_count": len(candidates),
             "visual_candidate_count": len(shortlist),
             "final_clip_count": len(rendered),
+            "failed_clip_count": len(failed_clips),
+            "failed_clips": failed_clips,
             "clips": rendered,
         }
         _write_json(self.output_dir / "manifest.json", result)
