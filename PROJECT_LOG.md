@@ -42,6 +42,36 @@
 
 ## 4) السجل (الأحدث في الأعلى)
 
+### [0015] 2026-10-26 | Phase T & Feature F-V | استلام المشروع الكامل، التثبت التجريبي، وإنجاز عقد F-V للشكل والكابشن
+- النوع: AUDIT | CODE | CONFIG | TEST | TAKEOVER
+- الملفات: app/core/render.py, app/core/settings.py, app/core/timeline.py, app/core/pipeline.py, app/core/config.py, app/main.py, tests/test_fixes.py, eval/smoke_render.py, eval/contact_sheet.py
+- السبب: إتمام بروتوكول الاستلام الشامل (Phase T) بعد توقف الـ agent السابق، وإنجاز Feature F-V وفق العقد المعتمد الجديد.
+- ماذا تم التحقق منه وتغييره:
+  1. **لقطة أمان واستعادة كاملة (T1)**: إنشاء فرع 
+escue/20261026 وتوثيق الحالة بدقة (commit def2e6b).
+  2. **تحقيق ادعاءات Phase 7 بالأدلة (T2/T3)**:
+     - 	hink: False: **VERIFIED** في كافة نداءات Ollama.
+     - 
+um_ctx: تم تعديله في Phase 8 إلى 1024 داخل الـ VRAM لضمان استقرار GTX 1650 (4GB) ومنع بطء أو مهلة الـ 16k context على الـ CPU.
+     - التغطية: تم حلها بنسبة 100% عبر النوافذ المنزلقة في selector.py.
+     - السكور: تم معايرته لوغاريتمياً (5.0 إلى 8.8) بدون تشبع عند 9.5.
+     - قاعدة A9: تم مسح ملف قديم يتيم من 10/14، والتأكيد على أن downloads/ لا تحتوي أي فيديو كامل (صوت فقط + مقاطع مؤقتة تحذف فورياً).
+  3. **إنجاز Feature F-V بالكامل**:
+     - الهوك: لون أصفر #FFD400 (\c&H0000D4FF& بصيغة ASS BGR)، عريض وبارز، من 3 إلى 6 كلمات، مع تجريد أي إيموجي افتراضياً (hook_emoji=False).
+     - الكابشن: حساب ديناميكي لموضع Y وX بناءً على أبعاد المصدر الفعلية عبر _probe_source_dimensions و_foreground_rect، مع دعم نمطين: under_video (أسفل إطار الفيديو مباشرة، افتراضي) وinside_lower_third (داخل الثلث السفلي).
+     - حزمة الخطوط: تضمين خطوط Cairo للعربية وMontserrat للإنجليزية في ssets/fonts/ وتمرير ontsdir لفلتر ASS في FFmpeg.
+     - التحقق بعد الرندر: تأكيد وجود مجرى الصوت وتطابق مدة الفيديو بدقة +-0.15s برمي استثناء صريح حال عدم التطابق.
+     - عقد الإعدادات الموحد: فئة RenderSettings (Pydantic) في pp/core/settings.py.
+     - مجرد الخط الزمني: فئة Timeline وTimelineSpan في pp/core/timeline.py.
+- الدليل/الاختبار:
+  - 	ests/test_fixes.py: 13/13 اختبار PASS بنجاح (بما في ذلك 	est_caption_layouts_and_hook_contract و	est_ass_geometry_for_multiple_source_aspects و	est_timeline_round_trip).
+  - 	ests/test_core.py: رندر تجريبي كامل PASS بنجاح خلال 7 ثوانٍ.
+  - eval/smoke_render.py: اختبار رندر محلي صناعي لـ 4 نسب أبعاد (16:9, 4:3, 9:16, 21:9) في eval/run_20261026_001/ وتوليد contact sheet مع فحص ffprobe لجميع المقاطع (مدة 4.0s وصوت كامل).
+  - eval/measure_selection.py: تقييم المرشحين بالـ Gold Set مع تحقيق Recall@10 = 0.667 وMRR = 0.271 وتغطية 68%.
+- الحالة: PASS 100%
+- الرجوع: Git tag eat-f-v-done / phase-9-done / phase-7-done
+- ملاحظات/مخاطر: تم تثبيت النظام بالكامل وجاهز للانتقال للخطوة التالية في خارطة الطريق (F2 / F3).
+
 ### [0014] 2026-10-26 | Phase 9 (Full Audit & Roadmap Features) | مراجعة شاملة، تسريع الرندر، تفعيل الاستخراج بالبرومبت (R5)، وبنشمارك Gold Set (R0)
 - النوع: CODE | CONFIG | TEST | AUDIT
 - الملفات: app/core/selector.py, app/core/edit_plan.py, app/core/pipeline.py, app/main.py, app/static/index.html, tests/test_fixes.py, eval/gold.json
