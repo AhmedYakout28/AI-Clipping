@@ -107,15 +107,17 @@ def health():
 
 @app.get("/api/settings")
 def get_settings():
-    from .core.config import DEFAULT_SETTINGS
-    return dict(DEFAULT_SETTINGS)
+    from .core.settings import resolve_settings
+    return resolve_settings()
 
 
 @app.post("/api/settings")
 def update_settings(data: dict):
     from .core.config import DEFAULT_SETTINGS
-    DEFAULT_SETTINGS.update({k: v for k, v in data.items() if v is not None})
-    return dict(DEFAULT_SETTINGS)
+    from .core.settings import resolve_settings
+    validated = resolve_settings({k: v for k, v in data.items() if v is not None})
+    DEFAULT_SETTINGS.update(validated)
+    return validated
 
 
 @app.post("/api/jobs")

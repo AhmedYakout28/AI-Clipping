@@ -1,5 +1,6 @@
 import json
 import sys
+import time
 import traceback
 import uuid
 from pathlib import Path
@@ -24,6 +25,8 @@ from .selector import select_candidates
 from .vision import analyze_candidate, analyze_frames
 from .remote_vision import resolve_video_stream, extract_remote_frames, cleanup_frames
 from .render import render_clip
+from .settings import resolve_settings
+from .timeline import Timeline
 
 
 def _safe_float(value, default=0.0):
@@ -174,6 +177,8 @@ class Pipeline:
             raise
 
     def _run_url(self, url, progress_callback, settings=None, query=None):
+        job_started = time.monotonic()
+        resolved_settings = resolve_settings(settings)
         self._progress(progress_callback, "1/7 Reading source metadata...")
         source = inspect_source(url, self.download_dir)
         duration = float(source.get("duration") or 0)
@@ -395,11 +400,12 @@ class Pipeline:
                     "end": original_end,
                 }
 
-            render_settings = dict(settings or {})
+            render_settings = dict(resolved_settings)
             if stream_headers:
                 render_settings["stream_headers"] = stream_headers
 
             try:
+                render_started = time.monotonic()
                 render_clip(
                     source=render_source,
                     segments=local_segments,
@@ -428,6 +434,15 @@ class Pipeline:
                     "combined_score": cand_final_score,
                     "score_source": candidate.get("score_source", "unknown"),
                     "visual": visual,
+                    "content_type": candidate.get("content_type", "other"),
+                    "content_type_confidence": float(candidate.get("content_type_confidence", 0.0)),
+                    "layout": visual.get("layout", "blur_letterbox"),
+                    "edit_ops": [],
+                    "settings_used": dict(resolved_settings),
+                    "timeline": [Timeline.identity(original_start, original_end).__dict__],
+                    "timings": {"render_seconds": round(time.monotonic() - render_started, 3)},
+                    "warnings": [],
+                    "render_status": "success",
                 })
                 _log(f"Successfully rendered clip {clip_index} -> {output_path.name} ({duration_local:.1f}s)")
 
@@ -474,6 +489,8 @@ class Pipeline:
             "failed_clip_count": len(failed_clips),
             "failed_clips": failed_clips,
             "warnings": warnings,
+            "settings_used": resolved_settings,
+            "timings": {"total_seconds": round(time.monotonic() - job_started, 3)},
             "clips": rendered,
         }
         _write_json(self.output_dir / "manifest.json", result)
@@ -482,6 +499,8 @@ class Pipeline:
         return result
 
     def _run_local(self, video_path, progress_callback, settings=None, query=None):
+        job_started = time.monotonic()
+        resolved_settings = resolve_settings(settings)
         source = Path(video_path)
         if not source.exists():
             raise FileNotFoundError(f"Video not found: {source}")
@@ -608,6 +627,7 @@ class Pipeline:
             )
 
             try:
+                render_started = time.monotonic()
                 render_clip(
                     source=source,
                     segments=local_segments,
@@ -618,7 +638,7 @@ class Pipeline:
                     layout=visual.get("layout", "center"),
                     visual=visual,
                     candidate=candidate,
-                    settings=settings,
+                    settings=resolved_settings,
                 )
 
                 cand_final_score = round(candidate.get("combined_score", candidate.get("text_score", 7.5)), 1)
@@ -636,6 +656,15 @@ class Pipeline:
                     "combined_score": cand_final_score,
                     "score_source": candidate.get("score_source", "unknown"),
                     "visual": visual,
+                    "content_type": candidate.get("content_type", "other"),
+                    "content_type_confidence": float(candidate.get("content_type_confidence", 0.0)),
+                    "layout": visual.get("layout", "blur_letterbox"),
+                    "edit_ops": [],
+                    "settings_used": dict(resolved_settings),
+                    "timeline": [Timeline.identity(original_start, original_end).__dict__],
+                    "timings": {"render_seconds": round(time.monotonic() - render_started, 3)},
+                    "warnings": [],
+                    "render_status": "success",
                 })
             except Exception as exc:
                 self._progress(progress_callback, f"Clip render attempt {attempt_count} failed ({exc}), attempting backfill...")
@@ -668,6 +697,9 @@ class Pipeline:
             "final_clip_count": len(rendered),
             "failed_clip_count": len(failed_clips),
             "failed_clips": failed_clips,
+            "warnings": [],
+            "settings_used": resolved_settings,
+            "timings": {"total_seconds": round(time.monotonic() - job_started, 3)},
             "clips": rendered,
         }
         _write_json(self.output_dir / "manifest.json", result)

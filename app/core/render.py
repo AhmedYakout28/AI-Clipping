@@ -2,6 +2,7 @@ from pathlib import Path
 import subprocess, tempfile, re
 from . import config
 from .edit_plan import build_edit_plan
+from .settings import resolve_settings
 
 
 def _ass_time(sec: float) -> str:
@@ -17,7 +18,7 @@ def _hex_to_ass(c: str) -> str:
     c = (c or '#FFFFFF').lstrip('#')
     if len(c) != 6:
         c = 'FFFFFF'
-    return '&H00' + c[4:6] + c[2:4] + c[0:2]
+    return '&H00' + c[4:6] + c[2:4] + c[0:2] + '&'
 
 
 def _esc_ass(s: str) -> str:
@@ -34,6 +35,47 @@ def _ass_filter_path(path: Path) -> str:
     p = path.resolve().as_posix().replace("'", "\\'")
     p = p.replace(':', r'\:')
     return p
+
+
+def _contains_arabic(text: str) -> bool:
+    return any('\u0600' <= char <= '\u06ff' for char in str(text))
+
+
+def _clip_hook(text: str, allow_emoji: bool) -> str:
+    """Keep hook rendering aligned with the product contract, even on fallback."""
+    text = _esc_ass(text).strip()
+    if not allow_emoji:
+        text = re.sub(r'[\U0001F000-\U0001FAFF\u2600-\u27BF]', '', text)
+    words = text.split()
+    return ' '.join(words[:6]).strip()
+
+
+def _foreground_rect(canvas_w: int, canvas_h: int, src_w: int, src_h: int) -> tuple[int, int, int]:
+    """Return the fitted source height, top, and bottom in the vertical canvas."""
+    if src_w <= 0 or src_h <= 0:
+        src_w, src_h = 16, 9
+    fg_h = min(canvas_h, max(1, round(canvas_w * src_h / src_w)))
+    fg_top = max(0, (canvas_h - fg_h) // 2)
+    return fg_h, fg_top, fg_top + fg_h
+
+
+def _probe_source_dimensions(source) -> tuple[int, int]:
+    """Read source dimensions for subtitle placement; fall back safely if unavailable."""
+    try:
+        probe = subprocess.run([
+            'ffprobe', '-v', 'error', '-select_streams', 'v:0',
+            '-show_entries', 'stream=width,height', '-of', 'csv=p=0', str(source),
+        ], capture_output=True, text=True, timeout=20)
+        if probe.returncode == 0:
+            values = probe.stdout.strip().split(',')
+            if len(values) >= 2:
+                width, height = int(values[0]), int(values[1])
+                if width > 0 and height > 0:
+                    return width, height
+    except Exception as exc:
+        print(f'[RENDER WARNING] Could not probe source dimensions: {exc}')
+    print('[RENDER WARNING] Falling back to a 16:9 source layout for captions.')
+    return 16, 9
 
 
 # ---------------------------------------------------------------------------
@@ -82,7 +124,8 @@ def _group_words_into_sentences(words, max_words=5, max_gap=1.0):
 # ASS subtitle builder (Opus-Clips style)
 # ---------------------------------------------------------------------------
 
-def _make_ass(segments, clip_start, clip_end, path: Path, settings, hook_text: str, edit_plan=None):
+def _make_ass(segments, clip_start, clip_end, path: Path, settings, hook_text: str,
+              edit_plan=None, source_size: tuple[int, int] | None = None):
     """
     Generate an ASS subtitle file (Opus Clips style).
 
@@ -97,11 +140,22 @@ def _make_ass(segments, clip_start, clip_end, path: Path, settings, hook_text: s
     W = int(settings.get('width', config.OUTPUT_WIDTH))
     H = int(settings.get('height', config.OUTPUT_HEIGHT))
     fs = int(settings.get('font_size', 52))
-    font = str(settings.get('font', 'Impact, Segoe UI Emoji, Arial'))
+    font = str(settings.get('font', 'Montserrat'))
+    arabic_font = str(settings.get('arabic_font', 'Cairo'))
     cap_color = _hex_to_ass(settings.get('caption_color', '#FFFFFF'))
     hi_color = _hex_to_ass(settings.get('highlight_color', '#00D7FF'))
     outline_color = _hex_to_ass(settings.get('outline_color', '#000000'))
-    hook_color = _hex_to_ass(settings.get('hook_color', '#00FF66'))  # Electric Neon Viral Green
+    hook_color = _hex_to_ass(settings.get('hook_color', '#FFD400'))
+    src_w, src_h = source_size or (16, 9)
+    _, fg_top, fg_bottom = _foreground_rect(W, H, int(src_w), int(src_h))
+    caption_position = settings.get('caption_position', 'under_video')
+    if caption_position == 'inside_lower_third':
+        caption_alignment = 2
+        caption_y = round(fg_top + (fg_bottom - fg_top) * 0.82)
+    else:
+        caption_alignment = 8
+        caption_y = min(H - 120, fg_bottom + max(18, round(H * 0.015)))
+    hook_y = max(round(H * 0.07), fg_top - max(84, round(H * 0.07)))
 
     lines = [
         '[Script Info]',
@@ -113,10 +167,10 @@ def _make_ass(segments, clip_start, clip_end, path: Path, settings, hook_text: s
         '[V4+ Styles]',
         'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, '
         'Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-        # Caption: top-center (an8) directly below video, bold, thick outline
+        # Caption is calculated from the source rectangle, never a fixed canvas position.
         f'Style: Caption,{font},{fs},{cap_color},{hi_color},{outline_color},&H90000000,'
         f'1,0,1,5,2,8,40,40,20,1',
-        # Hook: top-center (an8), Electric Neon Green, fs68, positioned right above video
+        # Hook: yellow, bold and above the fitted source rectangle.
         f'Style: Hook,{font},68,{hook_color},{hook_color},&H00000000,&H90000000,'
         f'1,0,1,6,2,8,40,40,40,1',
         '',
@@ -127,15 +181,12 @@ def _make_ass(segments, clip_start, clip_end, path: Path, settings, hook_text: s
     dur = max(0.05, clip_end - clip_start)
 
     # ── HOOK ────────────────────────────────────────────────────────────────
-    # Displayed for the full clip duration at top above video, Electric Neon Green (\c&H0066FF00&)
     if hook_text:
-        safe_hook = _esc_ass(hook_text).strip()
-        # Add shock/wonder emoji and exclamation mark if not present
-        if not any(e in safe_hook for e in ("😱", "🤯")):
-            safe_hook = re.sub(r'[!?:;.,]+$', '', safe_hook).strip() + " 😱!"
+        safe_hook = _clip_hook(hook_text, bool(settings.get('hook_emoji', False)))
+        hook_font = arabic_font if _contains_arabic(safe_hook) else font
         lines.append(
             f'Dialogue: 10,0:00:00.00,{_ass_time(dur)},Hook,,0,0,0,,'
-            f'{{\\an8\\pos(540,500)\\b1\\fs68\\c&H0066FF00&\\3c&H00000000&\\bord6\\shad2}}{safe_hook}'
+            f'{{\\an8\\pos({W // 2},{hook_y})\\fn{hook_font}\\b1\\fs68\\c{hook_color}\\3c&H00000000&\\bord6\\shad2}}{safe_hook}'
         )
 
     # ── CAPTIONS (sentence-level with active-word color) ─────────────────
@@ -197,8 +248,8 @@ def _make_ass(segments, clip_start, clip_end, path: Path, settings, hook_text: s
                 if j == i:
                     # Active word: cyan highlight + 12% scale boost
                     formatted = (
-                        f'{{\\c&H00FFD700&\\fscx112\\fscy112}}{word_text}'
-                        f'{{\\c&H00FFFFFF&\\fscx100\\fscy100}}'
+                        f'{{\\c{hi_color}\\fscx112\\fscy112}}{word_text}'
+                        f'{{\\c{cap_color}\\fscx100\\fscy100}}'
                     )
                 else:
                     formatted = word_text
@@ -213,10 +264,10 @@ def _make_ass(segments, clip_start, clip_end, path: Path, settings, hook_text: s
             else:
                 sentence_line = ' '.join(line1)
 
-            # Placed directly underneath the foreground video rectangle (pos 540, 1285)
+            caption_font = arabic_font if _contains_arabic(sentence_line) else font
             lines.append(
                 f'Dialogue: 5,{_ass_time(wa_rel)},{_ass_time(wb_rel)},Caption,,0,0,0,,'
-                f'{{\\an8\\pos(540,1285)\\b1\\fs52\\3c&H00000000&\\bord5\\shad2}}{sentence_line}'
+                f'{{\\an{caption_alignment}\\pos({W // 2},{caption_y})\\fn{caption_font}\\b1\\fs{fs}\\3c&H00000000&\\bord5\\shad2}}{sentence_line}'
             )
 
         grp_end_rel = max(0.0, grp_end - clip_start - LEAD)
@@ -231,7 +282,7 @@ def _make_ass(segments, clip_start, clip_end, path: Path, settings, hook_text: s
 
             lines.append(
                 f'Dialogue: 4,{_ass_time(last_word_end_rel)},{_ass_time(grp_end_rel)},Caption,,0,0,0,,'
-                f'{{\\an8\\pos(540,1285)\\b1\\fs52\\c&H00FFFFFF&\\3c&H00000000&\\bord5\\shad2}}{full_sentence}'
+                f'{{\\an{caption_alignment}\\pos({W // 2},{caption_y})\\fn{arabic_font if _contains_arabic(full_sentence) else font}\\b1\\fs{fs}\\c{cap_color}\\3c&H00000000&\\bord5\\shad2}}{full_sentence}'
             )
 
     path.write_text('\n'.join(lines), encoding='utf-8-sig')
@@ -303,7 +354,8 @@ def _build_filter_complex(W, H, ass_path, edit_plan, settings, duration):
 
     # ── ASS SUBTITLES — always last, always on top ───────────────────────
     ass_esc = _ass_filter_path(Path(ass_path))
-    parts.append(f"{last}ass=filename='{ass_esc}'[v]")
+    fonts_esc = _ass_filter_path(config.FONTS_DIR)
+    parts.append(f"{last}ass=filename='{ass_esc}':fontsdir='{fonts_esc}'[v]")
 
     return ';'.join(parts)
 
@@ -330,7 +382,7 @@ def render_clip(
     if not source and 'input_path' in kwargs:
         source = kwargs['input_path']
 
-    settings = dict(config.DEFAULT_SETTINGS, **(settings or {}))
+    settings = resolve_settings(settings)
     if visual and 'speaker_x' in visual:
         settings['speaker_x'] = float(visual['speaker_x'])
     elif candidate and isinstance(candidate.get('visual'), dict) and 'speaker_x' in candidate['visual']:
@@ -379,7 +431,8 @@ def render_clip(
                 ]
             local_segs.append(x)
 
-        _make_ass(local_segs, rel_start, rel_end, ass, settings, hook_text, edit_plan)
+        source_size = _probe_source_dimensions(source)
+        _make_ass(local_segs, rel_start, rel_end, ass, settings, hook_text, edit_plan, source_size)
 
         W = int(settings.get('width', 1080))
         H = int(settings.get('height', 1920))
@@ -450,18 +503,21 @@ def render_clip(
 
     try:
         probe = subprocess.run([
-            'ffprobe', '-v', 'error',
-            '-show_entries', 'stream=codec_type,duration',
-            '-of', 'json', str(out_path)
+            'ffprobe', '-v', 'error', '-show_entries', 'format=duration:stream=codec_type',
+            '-of', 'json', str(out_path),
         ], capture_output=True, text=True, timeout=15)
-        if probe.returncode == 0:
-            import json as _json
-            pdata = _json.loads(probe.stdout)
-            streams = pdata.get('streams', [])
-            has_audio = any(s.get('codec_type') == 'audio' for s in streams)
-            if not has_audio:
-                print(f"[RENDER WARNING] Rendered clip {out_path.name} does not contain an audio stream.")
+        if probe.returncode != 0:
+            raise RuntimeError(probe.stderr[-2000:])
+        import json as _json
+        pdata = _json.loads(probe.stdout)
+        streams = pdata.get('streams', [])
+        has_audio = any(s.get('codec_type') == 'audio' for s in streams)
+        actual_duration = float((pdata.get('format') or {}).get('duration') or 0)
+        if not has_audio:
+            raise RuntimeError(f'Rendered clip {out_path.name} does not contain an audio stream.')
+        if abs(actual_duration - duration) > 0.15:
+            raise RuntimeError(f'Rendered duration {actual_duration:.3f}s differs from expected {duration:.3f}s.')
     except Exception as exc:
-        print(f"[RENDER CHECK NOTE] ffprobe check: {exc}")
+        raise RuntimeError(f'Post-render validation failed: {exc}') from exc
 
     return str(out_path)

@@ -42,15 +42,16 @@ def test_ass_positioning():
 
         content = ass_path.read_text(encoding="utf-8-sig")
 
-        # Verify Hook positioning: top-center at pos(540, 500), bold, fs68, Electric Neon Green, shock emoji
-        assert "\\pos(540,500)" in content
-        assert "\\c&H0066FF00&" in content  # ASS Electric Neon Viral Green
+        # 16:9 source on 1080x1920: fg 656..1264, therefore hook/caption positions are derived.
+        assert "\\pos(540,522)" in content
+        assert "\\c&H0000D4FF&" in content  # #FFD400 in ASS BGR order
         assert "\\fs68" in content
         assert "\\b1" in content
-        assert "THE SECRET EXPOSED 😱!" in content
+        assert "THE SECRET EXPOSED" in content
+        assert "😱" not in content
 
-        # Verify Caption positioning: directly UNDERNEATH foreground video at pos(540, 1285)
-        assert "\\pos(540,1285)" in content
+        # Caption is directly under the calculated foreground video rectangle.
+        assert "\\pos(540,1293)" in content
         assert "\\fs52" in content
         assert "\\c&H00FFD700&" in content  # ASS cyan for active word
         assert "\\c&H00FFFFFF&" in content  # ASS white for inactive words
@@ -150,8 +151,8 @@ def test_score_based_shortlisting():
     assert all(c["text_score"] >= config.SCORE_THRESHOLD for c in shortlist)
 
 
-def test_phase7_styling_and_zero_seek_sync():
-    """Verify Phase 7 hook green color, shock emoji, caption placement below video, auto-wrap, and lead time."""
+def test_caption_layouts_and_hook_contract():
+    """Caption and hook positions must follow source geometry for all supported inputs."""
     with tempfile.TemporaryDirectory() as td:
         ass_path = Path(td) / "phase7.ass"
         # 5-word sentence to test wrapping and lead time
@@ -172,14 +173,15 @@ def test_phase7_styling_and_zero_seek_sync():
 
         content = ass_path.read_text(encoding="utf-8-sig")
 
-        # 1. Hook styling: Electric Neon Green (#00FF66 -> &H0066FF00&), fs68, shock emoji
-        assert "\\c&H0066FF00&" in content
+        # 1. Hook is yellow (#FFD400), bold, concise, and does not get emoji by default.
+        assert "\\c&H0000D4FF&" in content
         assert "\\fs68" in content
-        assert "\\pos(540,500)" in content
-        assert "INSANE REVELATION 😱!" in content
+        assert "\\pos(540,522)" in content
+        assert "INSANE REVELATION" in content
+        assert "😱" not in content
 
-        # 2. Caption positioning: directly below foreground video at pos(540, 1285)
-        assert "\\pos(540,1285)" in content
+        # 2. Caption positioning is directly below the source rectangle.
+        assert "\\pos(540,1293)" in content
         assert "\\fs52" in content
 
         # 3. Wrapping: 5 words wrapped into 2 lines with \\N
@@ -189,6 +191,29 @@ def test_phase7_styling_and_zero_seek_sync():
 
         # 4. Zero-lag lead time (0.15s): word at 1.0s should start at 0.85s (0:00:00.85)
         assert "0:00:00.85" in content
+
+
+def test_ass_geometry_for_multiple_source_aspects():
+    segments = [{"start": 0, "end": 1, "text": "Hello", "words": [{"start": 0, "end": 1, "word": "Hello"}]}]
+    cases = [
+        ((1920, 1080), "\\pos(540,1293)"),  # 16:9
+        ((1440, 1080), "\\pos(540,1394)"),  # 4:3
+        ((1080, 1920), "\\pos(540,1800)"),  # native vertical; clamped to safe zone
+        ((2100, 900), "\\pos(540,1220)"),   # 21:9
+    ]
+    with tempfile.TemporaryDirectory() as td:
+        for index, (source_size, expected_position) in enumerate(cases):
+            ass_path = Path(td) / f"aspect_{index}.ass"
+            _make_ass(segments, 0, 1, ass_path, {"width": 1080, "height": 1920}, "Short yellow hook", source_size=source_size)
+            assert expected_position in ass_path.read_text(encoding="utf-8-sig")
+
+
+def test_timeline_round_trip():
+    from app.core.timeline import Timeline, TimelineSpan
+    timeline = Timeline([TimelineSpan(10, 15, 0), TimelineSpan(20, 25, 5)])
+    assert timeline.original_to_edited(12.5) == 2.5
+    assert timeline.original_to_edited(17) is None
+    assert timeline.edited_to_original(7.5) == 22.5
 
 
 def test_vision_failure_resilience():
@@ -293,7 +318,9 @@ if __name__ == "__main__":
     test_downloader_android_client()
     test_extract_json_resilience()
     test_score_based_shortlisting()
-    test_phase7_styling_and_zero_seek_sync()
+    test_caption_layouts_and_hook_contract()
+    test_ass_geometry_for_multiple_source_aspects()
+    test_timeline_round_trip()
     test_vision_failure_resilience()
     test_render_backfill_simulation()
     test_render_target_count_limits()

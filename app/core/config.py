@@ -19,4 +19,17 @@ CLIP_MAX_SECONDS=max(CLIP_MIN_SECONDS,float(os.getenv('CLIP_MAX_SECONDS','60')))
 VISION_ENABLED=os.getenv('VISION_ENABLED','true').lower() in {'1','true','yes','on'}
 VISION_FRAMES_PER_CLIP=max(1,int(os.getenv('VISION_FRAMES_PER_CLIP','3')))
 OUTPUT_WIDTH=int(os.getenv('OUTPUT_WIDTH','1080')); OUTPUT_HEIGHT=int(os.getenv('OUTPUT_HEIGHT','1920'))
-DEFAULT_SETTINGS={'aspect':'9:16','width':OUTPUT_WIDTH,'height':OUTPUT_HEIGHT,'font':'Impact','font_size':72,'caption_color':'#FFFFFF','highlight_color':'#00D7FF','outline_color':'#0A0A0A','caption_position':'bottom','blur':True,'blur_strength':20,'brightness':0.0,'contrast':1.0,'saturation':1.0,'zoom':True,'zoom_max':1.12,'emoji':False,'replay':False,'freeze':False,'sfx':False,'music':False,'transition':True}
+ASSETS=ROOT/'assets'
+FONTS_DIR=ASSETS/'fonts'
+
+# Keep this plain dictionary as the compatibility boundary for existing callers.
+# New values must be validated through RenderSettings before they reach rendering.
+DEFAULT_SETTINGS={
+    'aspect':'9:16','width':OUTPUT_WIDTH,'height':OUTPUT_HEIGHT,
+    'font':'Montserrat','arabic_font':'Cairo','font_size':52,
+    'caption_color':'#FFFFFF','highlight_color':'#00D7FF','outline_color':'#0A0A0A',
+    'hook_color':'#FFD400','hook_emoji':False,'caption_position':'under_video',
+    'blur':True,'blur_strength':20,'brightness':0.0,'contrast':1.0,'saturation':1.0,
+    'zoom':True,'zoom_max':1.12,'emoji':False,'replay':False,'freeze':False,
+    'sfx':False,'music':False,'transition':True,
+}

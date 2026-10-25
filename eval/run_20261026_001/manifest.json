@@ -1,0 +1,130 @@
+{
+  "kind": "synthetic_render_smoke",
+  "clips": [
+    {
+      "aspect": "16x9",
+      "source_size": [
+        1920,
+        1080
+      ],
+      "file": "clip_16x9.mp4",
+      "ffprobe": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_type": "video",
+            "width": 1080,
+            "height": 1920
+          },
+          {
+            "codec_type": "audio"
+          }
+        ],
+        "format": {
+          "duration": "4.000000"
+        }
+      },
+      "timings": {
+        "render_seconds": 6.187
+      },
+      "render_status": "success",
+      "warnings": []
+    },
+    {
+      "aspect": "4x3",
+      "source_size": [
+        1440,
+        1080
+      ],
+      "file": "clip_4x3.mp4",
+      "ffprobe": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_type": "video",
+            "width": 1080,
+            "height": 1920
+          },
+          {
+            "codec_type": "audio"
+          }
+        ],
+        "format": {
+          "duration": "4.000000"
+        }
+      },
+      "timings": {
+        "render_seconds": 5.765
+      },
+      "render_status": "success",
+      "warnings": []
+    },
+    {
+      "aspect": "9x16",
+      "source_size": [
+        1080,
+        1920
+      ],
+      "file": "clip_9x16.mp4",
+      "ffprobe": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_type": "video",
+            "width": 1080,
+            "height": 1920
+          },
+          {
+            "codec_type": "audio"
+          }
+        ],
+        "format": {
+          "duration": "4.000000"
+        }
+      },
+      "timings": {
+        "render_seconds": 5.297
+      },
+      "render_status": "success",
+      "warnings": []
+    },
+    {
+      "aspect": "21x9",
+      "source_size": [
+        2100,
+        900
+      ],
+      "file": "clip_21x9.mp4",
+      "ffprobe": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_type": "video",
+            "width": 1080,
+            "height": 1920
+          },
+          {
+            "codec_type": "audio"
+          }
+        ],
+        "format": {
+          "duration": "4.000000"
+        }
+      },
+      "timings": {
+        "render_seconds": 5.406
+      },
+      "render_status": "success",
+      "warnings": []
+    }
+  ],
+  "contact_sheet": "contact_sheet.jpg",
+  "timings": {
+    "total_seconds": 27.703
+  },
+  "warnings": []
+}
