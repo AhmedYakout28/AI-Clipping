@@ -42,6 +42,26 @@
 
 ## 4) السجل (الأحدث في الأعلى)
 
+### [0017] 2026-10-26 | Cleanup & Full Review Bundle | تنظيف كامل للمستودع وتجهيز حزمة المراجعة الشاملة لكلود
+- النوع: CLEANUP | DOCS | AUDIT
+- الملفات: CLAUDE_FULL_AUDIT_BUNDLE.md, PROJECT_LOG.md, eval/generate_claude_bundle.py
+- السبب: استجابة لطلب المستخدم بتنظيم المستودع ومسح الملفات غير المهمة، وتجميع كود المشروع الأساسي بالكامل في ملف واحد شامل لتقديمه للبشمهندس كلود للمراجعة وكشف الأخطاء.
+- ماذا تغيّر:
+  1. **تنظيف جذري وشامل للمستودع (Cleanup)**:
+     - إزالة سكرابات وملفات تجريبية غير مستخدمة من الجذر: `dag.py`, `decomposition.py`, `dynamic_decomposition.py`, `__init__.py` (الجذر ليس حزمة بايثون).
+     - حذف مجلدات الرقع القديمة والمسودات: `payload/`, `_lowvision_patch/`, `tools/`.
+     - حذف مقاطع الفيديو الاختبارية المتناثرة في الجذر: `clip_04.mp4`, `clip_05.mp4`, `test_emoji.mp4`, `test_pts.mp4`, `test_sub_out.mp4` وتوفير مساحة تفوق 100 ميجابايت في الجذر.
+     - تنظيف المستندات النصية الزائدة: `README.txt`, `README_PATCH.txt`, `project_tree.txt`.
+  2. **إنشاء ملف حزمة المراجعة الشاملة لكلود (`CLAUDE_FULL_AUDIT_BUNDLE.md`)**:
+     - توليد ملف كامل (3,749 سطراً) عبر `eval/generate_claude_bundle.py` يضم كافة الأكواد المصدرية الكاملة بدون أي اقتطاع لـ 17 ملفاً أساسياً:
+       (`app/main.py`, `app/core/pipeline.py`, `app/core/render.py`, `app/core/selector.py`, `app/core/classifier.py`, `app/core/timeline.py`, `app/core/settings.py`, `app/core/hook.py`, `app/core/vision.py`, `app/core/remote_vision.py`, `app/core/downloader.py`, `app/core/transcriber.py`, `app/core/boundary.py`, `app/core/config.py`, `app/core/utils.py`, `app/static/index.html`, `tests/test_fixes.py`).
+     - إرفاق بروتوكول ومحاور المراجعة الموجهة لكلود: فحص سلامة جراف FFmpeg، معالجة النصوص العربية، منع أي تسريب للذاكرة، وضمان عدم وجود أي تعارض زمني.
+- الدليل/الاختبار:
+  - `tests/test_fixes.py`: 17/17 اختبار PASS بنجاح بعد التنظيف.
+  - شجرة المستودع نظيفة ومهنية تماماً.
+- الحالة: PASS 100%
+- الرجوع: Git tag `feat-cleanup-done`
+
 ### [0016] 2026-10-26 | Features F2, F3, F5, F6, F7 | حزمة ميزات التحرير والذكاء المتقدمة
 - النوع: CODE | CONFIG | TEST | FEAT
 - الملفات: app/core/classifier.py, app/core/render.py, app/core/settings.py, app/core/timeline.py, app/core/hook.py, app/core/pipeline.py, app/core/config.py, app/static/index.html, tests/test_fixes.py
