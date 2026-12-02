@@ -3,9 +3,10 @@
 - **Current Round**: `001`
 - **Current Feature**: `upload-job-settings-contract` (Round 1 of 3 max)
 - **Active Branch**: `ai/round-001` (branched from `master` @ `d5489c7`)
+- **Base Branch**: `master`
+- **Remote / PR Status**: `OPEN` — `origin` -> `https://github.com/AhmedYakout28/AI-Clipping`, PR #1: `https://github.com/AhmedYakout28/AI-Clipping/pull/1`
 - **Status**: `WAITING_FOR_HUMAN_REVIEW`
-- **Remote / PR Status**: `BLOCKED` — no git remote is configured (`git remote -v` is empty) and `gh` CLI is not installed locally.
-- **Last Completed Action**: Inspected repository factually, added `.env` rules to `.gitignore`, created `/ai-collab` docs (`ROLES.md`, `PROTOCOL.md`, `STATE.md`, `project/CONTEXT.md`) and `rounds/001/plan.md`, committed on `ai/round-001`.
+- **Last Completed Action**: Inspected repo factually, secured `.env` in `.gitignore`, created `/ai-collab` docs (`ROLES.md`, `PROTOCOL.md`, `STATE.md`, `project/CONTEXT.md`) and `rounds/001/plan.md`, pushed `ai/round-001` to `origin`, and opened PR #1 to `master`.
 - **Next Action**:
-  1. Human shares `ai-collab/project/CONTEXT.md` and `ai-collab/rounds/001/plan.md` with Claude and ChatGPT and pastes their reviews back (to be saved as `ai-collab/rounds/001/claude-review.md` and `ai-collab/rounds/001/chatgpt-review.md`).
-  2. Human optionally provides a git remote URL (and PR preference) so `ai/round-001` can be pushed and a PR opened.
+  1. Human shares `ai-collab/project/CONTEXT.md` and `ai-collab/rounds/001/plan.md` (or PR #1) with Claude and ChatGPT and pastes their reviews back here.
+  2. Builder writes `ai-collab/rounds/001/decision.md`, implements accepted changes on `ai/round-001`, runs checks, and pushes updates to PR #1.

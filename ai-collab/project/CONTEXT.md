@@ -61,7 +61,7 @@
 
 ## 4. Known Gaps (Facts From Code & Inspection)
 
-1. **No git remote or PR CLI**: `git remote -v` is empty and `gh` CLI is not installed; pushing branches and opening PRs cannot succeed until a remote is configured.
+1. **No CI/CD workflow yet**: Git remote `origin` (`https://github.com/AhmedYakout28/AI-Clipping`) and `gh` CLI (`C:\Program Files\GitHub CLI\gh.exe`) are now configured (PR #1 open), but `.github/workflows/` does not exist yet for automated checks.
 2. **`POST /api/jobs/upload` drops frontend `settings`**: `app/static/index.html` appends `settings` JSON to `FormData`, but `upload_job()` in `app/main.py` only declares `file` and `query` and passes `settings=None` to `_run_file()`. Local uploads ignore `caption_template` and other settings.
 3. **Tests couple to live Ollama and hit 25s–30s timeouts**: Running `tests/test_fixes.py` and `tests/test_core.py` triggered real HTTP calls (`selector.py` and `hook.py`), all of which raised `Read timed out` and passed only via fallback paths. `pytest`, `ruff`, and `flake8` are not installed in `.venv`.
 4. **`hook.py` omits `num_ctx: 1024`**: Unlike `selector.py`, `hook.py`'s `generate_hooks()` does not pass `num_ctx: 1024` to Ollama. (`UNVERIFIED`: whether adding `num_ctx: 1024` resolves the 25s timeout on cold/GPU load.)
