@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import shutil
 import sys
 import threading
@@ -14,7 +15,7 @@ if sys.platform == "win32":
 from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from .core.config import (
     DOWNLOADS,
@@ -26,6 +27,7 @@ from .core.config import (
     WHISPER_MODEL,
 )
 from .core.pipeline import Pipeline
+from .core.settings import resolve_settings
 from .core.utils import tool_exists
 
 
@@ -139,13 +141,33 @@ def create_job(data: JobIn, bg: BackgroundTasks):
 
 
 @app.post("/api/jobs/upload")
-async def upload_job(bg: BackgroundTasks, file: UploadFile = File(...), query: str = Form(None)):
+async def upload_job(
+    bg: BackgroundTasks,
+    file: UploadFile = File(...),
+    query: str = Form(None),
+    settings: str | None = Form(None),
+):
     allowed = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
     filename = file.filename or "upload.mp4"
     extension = Path(filename).suffix.lower()
 
     if extension not in allowed:
         raise HTTPException(400, "Unsupported video format.")
+
+    # Parse and validate settings BEFORE creating downloads/<job_id>/ or writing
+    # the uploaded file to disk, so a 400 leaves no artifacts behind.
+    parsed_settings = None
+    if isinstance(settings, str) and settings.strip():
+        try:
+            parsed = json.loads(settings)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(400, f"Invalid settings JSON: {exc}") from exc
+        if not isinstance(parsed, dict):
+            raise HTTPException(400, "settings must be a JSON object.")
+        try:
+            parsed_settings = resolve_settings(parsed)
+        except ValidationError as exc:
+            raise HTTPException(400, f"Invalid settings: {exc}") from exc
 
     job_id = uuid.uuid4().hex[:12]
     source = DOWNLOADS / job_id / f"source{extension}"
@@ -161,7 +183,7 @@ async def upload_job(bg: BackgroundTasks, file: UploadFile = File(...), query: s
             "message": "Uploaded. Queued for processing.",
         }
 
-    bg.add_task(_run_file, job_id, source, None, query)
+    bg.add_task(_run_file, job_id, source, parsed_settings, query)
     return jobs[job_id]
 
 

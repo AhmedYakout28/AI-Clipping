@@ -434,6 +434,158 @@ def test_audio_normalization_settings():
     assert res_off["normalize_audio"] is False
 
 
+def test_upload_job_valid_settings():
+    """Valid settings JSON is parsed, resolved, and forwarded to _run_file; source file written to disk."""
+    import asyncio
+    import io
+    import tempfile
+    from pathlib import Path
+    from fastapi import UploadFile, BackgroundTasks
+
+    import app.main as main_module
+
+    main_module._run_file = lambda job_id, source, parsed_settings, query: None
+
+    with tempfile.TemporaryDirectory() as td:
+        main_module.DOWNLOADS = Path(td)
+
+        upload_file = UploadFile(filename="sample.mp4", file=io.BytesIO(b"fake video bytes"))
+        bg = BackgroundTasks()
+
+        result = asyncio.run(
+            main_module.upload_job(
+                bg=bg, file=upload_file, query=None,
+                settings='{"caption_template": "karaoke_gold"}',
+            )
+        )
+
+        assert result["status"] == "queued"
+        assert result["message"] == "Uploaded. Queued for processing."
+
+        # _run_file was scheduled with resolved settings
+        task = bg.tasks[0]
+        assert task.args[2] is not None
+        assert task.args[2]["caption_template"] == "karaoke_gold"
+        assert task.args[2]["highlight_color"] == "#FFD400"
+
+        # source file was written to disk
+        assert Path(task.args[1]).exists()
+
+
+def test_upload_job_omitted_settings():
+    """Omitted settings succeeds and passes None (default settings) to _run_file."""
+    import asyncio
+    import io
+    import tempfile
+    from pathlib import Path
+    from fastapi import UploadFile, BackgroundTasks
+
+    import app.main as main_module
+
+    main_module._run_file = lambda job_id, source, parsed_settings, query: None
+
+    with tempfile.TemporaryDirectory() as td:
+        main_module.DOWNLOADS = Path(td)
+
+        upload_file = UploadFile(filename="sample.mov", file=io.BytesIO(b"fake video bytes"))
+        bg = BackgroundTasks()
+
+        result = asyncio.run(main_module.upload_job(bg=bg, file=upload_file, query="make it punchy", settings=None))
+
+        assert result["status"] == "queued"
+
+        task = bg.tasks[0]
+        assert task.args[2] is None  # default settings
+        assert task.args[3] == "make it punchy"
+        assert Path(task.args[1]).exists()
+
+
+def test_upload_job_blank_whitespace_settings():
+    """Blank whitespace settings is treated as omitted (None)."""
+    import asyncio
+    import io
+    import tempfile
+    from pathlib import Path
+    from fastapi import UploadFile, BackgroundTasks
+
+    import app.main as main_module
+
+    main_module._run_file = lambda job_id, source, parsed_settings, query: None
+
+    with tempfile.TemporaryDirectory() as td:
+        main_module.DOWNLOADS = Path(td)
+
+        upload_file = UploadFile(filename="sample.mp4", file=io.BytesIO(b"fake video bytes"))
+        bg = BackgroundTasks()
+
+        result = asyncio.run(main_module.upload_job(bg=bg, file=upload_file, settings="   "))
+
+        assert result["status"] == "queued"
+
+        task = bg.tasks[0]
+        assert task.args[2] is None
+
+
+def test_upload_job_malformed_json():
+    """Malformed settings JSON raises HTTPException(400) and writes nothing to downloads/."""
+    import asyncio
+    import io
+    import tempfile
+    from pathlib import Path
+    from fastapi import UploadFile, BackgroundTasks
+    from fastapi.exceptions import HTTPException
+
+    import app.main as main_module
+
+    main_module._run_file = lambda job_id, source, parsed_settings, query: None
+
+    with tempfile.TemporaryDirectory() as td:
+        main_module.DOWNLOADS = Path(td)
+
+        upload_file = UploadFile(filename="sample.mp4", file=io.BytesIO(b"fake video bytes"))
+        bg = BackgroundTasks()
+
+        try:
+            asyncio.run(main_module.upload_job(bg=bg, file=upload_file, settings="{not-json"))
+            assert False, "Expected HTTPException(400)"
+        except HTTPException as exc:
+            assert exc.status_code == 400
+
+        # _run_file must not have been scheduled
+        assert len(bg.tasks) == 0
+        # nothing written to downloads/
+        assert list(Path(td).iterdir()) == []
+
+
+def test_upload_job_non_object_json():
+    """Non-object settings JSON (a list) raises HTTPException(400) and writes nothing to downloads/."""
+    import asyncio
+    import io
+    import tempfile
+    from pathlib import Path
+    from fastapi import UploadFile, BackgroundTasks
+    from fastapi.exceptions import HTTPException
+
+    import app.main as main_module
+
+    main_module._run_file = lambda job_id, source, parsed_settings, query: None
+
+    with tempfile.TemporaryDirectory() as td:
+        main_module.DOWNLOADS = Path(td)
+
+        upload_file = UploadFile(filename="sample.mp4", file=io.BytesIO(b"fake video bytes"))
+        bg = BackgroundTasks()
+
+        try:
+            asyncio.run(main_module.upload_job(bg=bg, file=upload_file, settings='["list"]'))
+            assert False, "Expected HTTPException(400)"
+        except HTTPException as exc:
+            assert exc.status_code == 400
+
+        assert len(bg.tasks) == 0
+        assert list(Path(td).iterdir()) == []
+
+
 if __name__ == "__main__":
     test_hook_cleaning()
     test_ass_positioning()
@@ -455,4 +607,9 @@ if __name__ == "__main__":
     test_silence_cut_timeline()
     test_caption_templates_and_hook_alternatives()
     test_audio_normalization_settings()
+    test_upload_job_valid_settings()
+    test_upload_job_omitted_settings()
+    test_upload_job_blank_whitespace_settings()
+    test_upload_job_malformed_json()
+    test_upload_job_non_object_json()
     print("ALL SPECIFIC FIXES TESTS PASSED SUCCESSFULLY!")
