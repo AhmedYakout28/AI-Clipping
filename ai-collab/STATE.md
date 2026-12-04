@@ -5,8 +5,7 @@
 - **Active Branch**: `ai/round-001` (branched from `master` @ `d5489c7`)
 - **Base Branch**: `master`
 - **Remote / PR Status**: `OPEN` — `origin` -> `https://github.com/AhmedYakout28/AI-Clipping`, PR #1: `https://github.com/AhmedYakout28/AI-Clipping/pull/1`
-- **Status**: `WAITING_FOR_HUMAN_REVIEW`
-- **Last Completed Action**: Inspected repo factually, secured `.env` in `.gitignore`, created `/ai-collab` docs (`ROLES.md`, `PROTOCOL.md`, `STATE.md`, `project/CONTEXT.md`) and `rounds/001/plan.md`, pushed `ai/round-001` to `origin`, and opened PR #1 to `master`.
+- **Status**: `IMPLEMENTED`
+- **Last Completed Action**: Implemented `POST /api/jobs/upload` settings contract per `rounds/001/plan.md` (parse/validate before writing to disk, resolve via `resolve_settings()`, forward to `_run_file()`), wrote `rounds/001/decision.md`, added 5 offline unit tests to `tests/test_fixes.py`; both `tests/test_fixes.py` and `tests/test_core.py` exit 0.
 - **Next Action**:
-  1. Human shares `ai-collab/project/CONTEXT.md` and `ai-collab/rounds/001/plan.md` (or PR #1) with Claude and ChatGPT and pastes their reviews back here.
-  2. Builder writes `ai-collab/rounds/001/decision.md`, implements accepted changes on `ai/round-001`, runs checks, and pushes updates to PR #1.
+  1. Commit on `ai/round-001`, push to `origin`, and update PR #1.
